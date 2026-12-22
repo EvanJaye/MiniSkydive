@@ -198,7 +198,9 @@ class UnifiedDualModeLLM:
             "max_tokens": self.cfg.action_max_tokens,
             "temperature": 0.1,
         }
-        if self._supports_template_kwargs():
+        if self.cfg.dialect.lower() == "dashscope":
+            payload["enable_thinking"] = False
+        elif self._supports_template_kwargs():
             template_kwargs: dict[str, Any] = {"enable_thinking": False}
             if self.cfg.dialect.lower() == "deepseek":
                 template_kwargs["thinking_mode"] = "chat"
@@ -214,7 +216,10 @@ class UnifiedDualModeLLM:
             "max_tokens": self.cfg.reflect_max_tokens,
             "response_format": {"type": "json_object"},
         }
-        if self._supports_template_kwargs():
+        if self.cfg.dialect.lower() == "dashscope":
+            payload["enable_thinking"] = True
+            payload["reasoning_effort"] = self.cfg.reflect_reasoning_effort
+        elif self._supports_template_kwargs():
             template_kwargs: dict[str, Any] = {
                 "enable_thinking": True,
                 "reasoning_effort": self.cfg.reflect_reasoning_effort,

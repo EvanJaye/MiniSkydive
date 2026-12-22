@@ -103,3 +103,16 @@ def test_fast_stream_raises_on_error_after_partial_action():
                 await anext(stream)
 
     asyncio.run(run())
+
+
+def test_dashscope_uses_top_level_thinking_controls():
+    llm = UnifiedDualModeLLM(LLMConfig(dialect="dashscope", reflect_reasoning_effort="high"))
+    fast = llm.build_fast_action_payload([])
+    reflect = llm.build_low_reflect_payload([])
+    assert fast["enable_thinking"] is False
+    assert "reasoning_effort" not in fast
+    assert reflect["enable_thinking"] is True
+    assert reflect["reasoning_effort"] == "high"
+    for payload in (fast, reflect):
+        assert "chat_template_kwargs" not in payload
+        assert "thinking_mode" not in payload

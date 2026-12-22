@@ -52,7 +52,7 @@ class ServerConfig:
 
 @dataclass
 class LLMConfig:
-    dialect: str = "deepseek"  # OpenAI-compatible wire dialect ("deepseek" | "qwen4")
+    dialect: str = "deepseek"
     base_url: str = "http://127.0.0.1:8000/v1"
     model: str = "your-vision-model"
     api_key_env: str = "SKYDIVE_API_TOKEN"

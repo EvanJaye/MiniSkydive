@@ -241,7 +241,7 @@ final class MiniSkydiveViewModel: ObservableObject {
 
         var env: [String: String] = [:]
         if let savedDialect = defaults.string(forKey: "ms.saved.llmDialect"), !savedDialect.isEmpty {
-            env["SKYDIVE_DS_LLM_DIALECT"] = savedDialect
+            env["SKYDIVE_DS_DIALECT"] = savedDialect
         }
         if let savedURL = defaults.string(forKey: "ms.saved.llmBaseURL"), !savedURL.isEmpty {
             env["SKYDIVE_API_BASE_URL"] = savedURL

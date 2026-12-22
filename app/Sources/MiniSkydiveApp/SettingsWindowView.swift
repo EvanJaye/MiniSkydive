@@ -62,15 +62,17 @@ struct SettingsWindowView: View {
     private var apiTab: some View {
         Form {
             Section("Vision Reasoning LLM & Realtime API") {
+                let isHTTP = ["deepseek", "dashscope", "openai", "qwen4"].contains(vm.llmDialect)
                 Picker("Protocol", selection: $vm.llmDialect) {
                     Text("HTTP VLM").tag("deepseek")
+                    Text("DashScope").tag("dashscope")
                     Text("OpenAI Realtime").tag("openai_realtime")
                     Text("Gemini Live").tag("gemini_live")
                 }
                 .pickerStyle(.segmented)
-                TextField(vm.llmDialect == "deepseek" ? "API Base URL" : "Realtime WebSocket URL (optional)", text: $vm.llmBaseURL)
+                TextField(isHTTP ? "API Base URL" : "Realtime WebSocket URL (optional)", text: $vm.llmBaseURL)
                     .font(.system(.body, design: .monospaced))
-                TextField(vm.llmDialect == "deepseek" ? "Vision Model" : "Realtime Model ID", text: $vm.llmModel)
+                TextField(isHTTP ? "Vision Model" : "Realtime Model ID", text: $vm.llmModel)
                     .font(.system(.body, design: .monospaced))
                 HStack {
                     SecureField(
