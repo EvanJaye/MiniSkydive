@@ -132,6 +132,35 @@ struct SettingsWindowView: View {
 
     private var generalTab: some View {
         Form {
+            Section("Voice interaction") {
+                Picker("Voice mode", selection: $vm.wakeMode) {
+                    Text("Live").tag(false)
+                    Text("Wake").tag(true)
+                }
+                .pickerStyle(.segmented)
+                if vm.wakeMode {
+                    HStack {
+                        TextField("唤醒词", text: $vm.wakeWordDraft, prompt: Text("2～12 个汉字"))
+                            .onSubmit { vm.saveWakeWord() }
+                            .onChange(of: vm.wakeWordDraft) { _, _ in vm.wakeWordError = nil }
+                        Button("恢复默认") { vm.wakeWordDraft = SkydiveSessionClient.defaultWakeWord }
+                            .disabled(vm.wakeWordDraft == SkydiveSessionClient.defaultWakeWord)
+                        Button(vm.savingWakeWord ? "保存中…" : "保存") { vm.saveWakeWord() }
+                            .disabled(vm.wakeWordDraft == vm.wakeWord || vm.connection != .connected)
+                    }
+                    .disabled(vm.savingWakeWord)
+                    if let error = vm.wakeWordError {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                    } else if vm.connection != .connected {
+                        Text("连接后端后可保存唤醒词。").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text("当前唤醒词「\(vm.wakeWord)」。使用 HTTP VLM，听到「我在」后说出指令。再次唤醒可说「停止」或「继续」。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Listen continuously for voice commands and screen changes.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section("Runtime Connection") {
                 TextField("Backend WebSocket URL", text: $vm.brainWSURL)
                     .font(.system(.body, design: .monospaced))

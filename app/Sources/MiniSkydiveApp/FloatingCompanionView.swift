@@ -153,6 +153,11 @@ struct FloatingCompanionView: View {
             if !vm.liveEnabled && !busy {
                 return ("PAUSED", MSDesign.amber, false)
             }
+            if vm.wakeMode && vm.liveEnabled {
+                if word == "Loading" { return ("LOADING", MSDesign.amber, true) }
+                if vm.phase == .listening { return ("LISTENING", MSDesign.sky, false) }
+                if !busy { return ("WAKE", MSDesign.emerald, false) }
+            }
             let lower = word.lowercased()
             if lower.contains("plan") || lower.contains("think") {
                 return (word.uppercased(), MSDesign.indigo, true)
@@ -218,7 +223,7 @@ struct FloatingCompanionView: View {
                 .clipShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help(vm.liveEnabled ? "Click to pause 24/7 voice & vision (\(vm.hotkeys.label(.toggleVoice)))" : "Click to start 24/7 voice & vision (\(vm.hotkeys.label(.toggleVoice)))")
+            .help(vm.wakeMode ? "\(vm.wakeWord) · Click to toggle wake mode" : vm.liveEnabled ? "Click to pause 24/7 voice & vision (\(vm.hotkeys.label(.toggleVoice)))" : "Click to start 24/7 voice & vision (\(vm.hotkeys.label(.toggleVoice)))")
 
             // Center: Direct inline prompt input
             TextField(info.busy ? "Ask MiniSkydive…" : "Ask MiniSkydive, or just speak…", text: $vm.draftText)

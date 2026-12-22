@@ -9,6 +9,8 @@ public protocol SkydiveSessionDelegate: AnyObject {
     func sessionDidChangeLiveState(_ on: Bool, provider: String?)
     func sessionDidUpdateVoiceActivity(speaking: Bool)
     func sessionDidReceiveTranscript(_ text: String, final: Bool)
+    func sessionDidUpdateWakeWord(_ word: String?, error: String?)
+    func sessionDidWake(_ text: String, token: String)
     func sessionDidReceiveReply(_ text: String)
     func sessionDidReceiveInk(_ instruction: InkDrawInstruction)
     func sessionDidUpdateTask(_ task: TaskRecord)
@@ -19,6 +21,8 @@ public protocol SkydiveSessionDelegate: AnyObject {
 }
 
 public extension SkydiveSessionDelegate {
+    func sessionDidUpdateWakeWord(_ word: String?, error: String?) {}
+    func sessionDidWake(_ text: String, token: String) {}
     func sessionDidMoveVirtualCursor(atDisplayPoint point: CGPoint, verb: String) {}
 }
 
@@ -35,6 +39,11 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     private var webSocket: URLSessionWebSocketTask?
     private var wsURL: URL
     private var driveMode: Bool = true
+    public var wakeMode = false
+    public static let defaultWakeWord = "你好贾维斯"
+    public var wakeWord = SkydiveSessionClient.defaultWakeWord
+    private var editableWakeWord = false
+    private var supportsWake = false
     private var wantLive: Bool = true
     private var includeOwnWindows: Bool = false
     private var isStopped: Bool = true
@@ -94,14 +103,34 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     }
 
     public func setLive(_ enabled: Bool) {
+        if enabled && wakeMode && !isStopped && (!supportsWake || (!editableWakeWord && wakeWord != Self.defaultWakeWord)) {
+            wantLive = false
+            micCapture.isMuted = true
+            sendJSON(type: "live.stop", data: [:])
+            notifyMain { $0.sessionDidReceiveError(code: "wake", message: "当前后端不支持唤醒，请重启新版 Python 后端。") }
+            return
+        }
         wantLive = enabled
         micCapture.isMuted = !enabled
         if enabled && !isStopped {
+            sendJSON(type: wakeMode ? "wake.start" : "live.start", data: wakeMode ? ["word": wakeWord] : [:])
             micCapture.start()
-            sendJSON(type: "live.start", data: [:])
         } else {
             sendJSON(type: "live.stop", data: [:])
         }
+    }
+
+    public func updateWakeWord(_ word: String) {
+        guard editableWakeWord else {
+            notifyMain { $0.sessionDidUpdateWakeWord(nil, error: "请重启支持编辑唤醒词的新版后端。") }
+            return
+        }
+        sendJSON(type: "wake.update", data: ["word": word])
+    }
+
+    public func wakeReady(_ token: String) {
+        guard wakeMode, wantLive else { return }
+        sendJSON(type: "wake.ready", data: ["token": token])
     }
 
     public func sendText(_ text: String) {
@@ -279,6 +308,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         }
         sendJSON(type: "session.create", data: [
             "client": MiniSkydiveConstants.clientName,
+            "live": wantLive && !wakeMode,
             "mode": driveMode ? "drive" : "dry-run",
             "modes": ["drive", "dry-run"],
             "displays": displays,
@@ -460,15 +490,15 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
 
         switch type {
         case "session.created":
+            editableWakeWord = d["editable_wake_word"] as? Bool ?? false
+            supportsWake = d["wake_supported"] as? Bool ?? false
             sessionId = (d["session"] as? String) ?? ""
             notifyMain { $0.sessionDidChangeConnection(.connected, detail: d["provider"] as? String) }
             Task { await screenCapture.start(includeOwnWindows: includeOwnWindows) }
             if wantLive {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, !self.isStopped, self.wantLive else { return }
-                    self.micCapture.isMuted = false
-                    self.micCapture.start()
-                    self.sendJSON(type: "live.start", data: [:])
+                    self.setLive(true)
                 }
             }
 
@@ -503,6 +533,15 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
             if !text.isEmpty {
                 notifyMain { $0.sessionDidReceiveTranscript(text, final: isFinal) }
             }
+
+        case "wake.updated":
+            let word = d["word"] as? String
+            let error = d["error"] as? String
+            notifyMain { $0.sessionDidUpdateWakeWord(word, error: error) }
+
+        case "wake.prompt":
+            guard wakeMode, wantLive, let token = d["token"] as? String else { return }
+            notifyMain { $0.sessionDidWake("我在", token: token) }
 
         case "say":
             let text = (d["text"] as? String) ?? ""

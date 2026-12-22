@@ -108,6 +108,20 @@ if [ ! -f "$BACKEND_DIR/models/silero_vad.onnx" ]; then
   "$EMBED_PY" -m pip uninstall -y --quiet silero-vad || true
 fi
 
+# Keep the same four Zipformer files as the source install, even on an offline Mac.
+"$EMBED_PY" - "$BACKEND_DIR/models" <<'PYTHON'
+from pathlib import Path
+import shutil
+import sys
+from skydive_agent.audio.kws import FILES, MODEL, model_dir
+
+source = model_dir()
+dest = Path(sys.argv[1]) / MODEL
+dest.mkdir(exist_ok=True)
+for name in FILES.values():
+    shutil.copyfile(source / name, dest / name)
+PYTHON
+
 # Strip build-only packages, headers, Tcl/Tk, tests, and non-relocatable CLI script wrappers
 "$EMBED_PY" -m pip uninstall -y --quiet pip setuptools wheel 2>/dev/null || true
 rm -rf \

@@ -105,6 +105,7 @@ class SkyDiveRuntime:
         self._current_goal: str | None = None
         self._state: str = "idle"
         self._cancel_event = asyncio.Event()
+        self._pause_timeout: float | None = 6.0
         self._resume_event = asyncio.Event()
         self._resume_event.set()  # set = running; cleared = soft-paused while user is speaking
         self._last_reflection: ReflectionDecision | None = None
@@ -549,9 +550,10 @@ class SkyDiveRuntime:
                     triggered.append({"text": asr_ev.text, **info})
         return triggered
 
-    def set_soft_pause(self, paused: bool) -> None:
+    def set_soft_pause(self, paused: bool, *, timeout: float | None = 6.0) -> None:
         """Pause/resume action dispatch immediately when user starts speaking (barge-in) without losing KV cache."""
         if paused:
+            self._pause_timeout = timeout
             self._resume_event.clear()
         else:
             self._resume_event.set()
@@ -1201,7 +1203,7 @@ class SkyDiveRuntime:
                             return
                         if not self._resume_event.is_set():
                             try:
-                                await asyncio.wait_for(self._resume_event.wait(), timeout=6.0)
+                                await asyncio.wait_for(self._resume_event.wait(), timeout=self._pause_timeout)
                             except TimeoutError:
                                 self._resume_event.set()
                         if self._cancel_event.is_set():

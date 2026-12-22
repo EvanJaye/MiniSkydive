@@ -26,6 +26,8 @@ import numpy as np
 from PIL import Image
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from .wake import WakeSession
+from ..audio.kws import DEFAULT_WORD, WakeDetector
 from ..actions.esc_monitor import GlobalEscMonitor
 from ..actions.executor import (
     ActionExecutor,
@@ -559,6 +561,7 @@ class SkydiveAppSession:
         self.status_detail: str | None = None
         self.client_state: dict[str, Any] = {}
 
+        self.wake: WakeSession | None = None
         self.live_on: bool = True
         self._ptt_audio = bytearray()
         self._audio_logged_nonzero: bool = False
@@ -640,6 +643,9 @@ class SkydiveAppSession:
         return resolve_realtime_provider(self.runtime.cfg.llm) is not None
 
     async def notify_config_updated(self) -> None:
+        if self.wake and self._realtime_active():
+            self._disable_wake()
+            await self.emit("live.state", on=False)
         if self._realtime is not None:
             await self._realtime.on_config_updated()
 
@@ -850,6 +856,8 @@ class SkydiveAppSession:
 
     def mark_fast_said(self) -> None:
         self._step_fast_said = True
+        if self.wake:
+            self.wake.replied = True
 
     def append_task_note(self, note: str) -> None:
         if self._active_task_id and self._active_task_id in self._tasks:
@@ -961,6 +969,11 @@ class SkydiveAppSession:
                     "error": "error",
                     "stopped": "cancelled",
                 }
+                if self.wake and self._active_task_id and self.wake.state == "waiting":
+                    if status == "completed" and not self.wake.replied:
+                        await self.emit("say", text="任务已结束。")
+                    elif status in ("max_steps", "error", "paused"):
+                        await self.emit("say", text="任务未完成，请查看任务详情。")
                 mapped_outcome = outcome_map.get(status, status)
                 await self._close_active_tasks(
                     "done" if status == "completed" else "stopped",
@@ -995,6 +1008,8 @@ class SkydiveAppSession:
             return
         self._watch_paused_by_escape = False
         self._consecutive_watch_noops = 0
+        if self.wake:
+            self.wake.replied = False
         # If an early-action preparatory step from THIS utterance is nearly done, let it land cleanly
         # (up to 0.6s) so its newly opened app/frame is ready for the final utterance.
         if (
@@ -1044,6 +1059,38 @@ class SkydiveAppSession:
         await self.emit("task.updated", **rec)
         await self.set_label("Working", detail="Action")
         await self.runtime.submit_text(goal, source=source, wait=False)
+
+    def _disable_wake(self):
+        if self.wake:
+            self.wake.cancel()
+            self.wake = None
+
+    async def accept_wake_command(self, text: str):
+        command = text.strip("。，！？,.!?…~～、 ")
+        if (
+            _is_voice_filler(text) or command == "我在"
+            or (self.wake and command == self.wake.word)
+            or _is_incomplete_partial_prefix(text)
+        ):
+            await self.emit("say", text="没听清，请重新唤醒我。")
+            return
+        await self.emit("live.transcript", role="user", text=text, final=True)
+        if command in {"停止", "停下", "停止任务", "取消任务", "别点了"}:
+            await self.runtime.stop_current(reason="voice_stop")
+            await self.emit("say", text="已停止。")
+        elif command in {"继续", "继续执行", "继续任务"} and not self.runtime.is_idle:
+            await self.emit("say", text="好的，继续执行。")
+        else:
+            summary = re.sub(r"^(?:请)?(?:帮我|给我|替我)", "", command)
+            # For multi-step requests, acknowledge the final action without reading the whole transcript.
+            target = re.search(r"(?:找到|查找|搜索)([^，。！？]{1,24})进行(下载|保存|整理)$", summary)
+            if target:
+                summary = target[2] + target[1].split("的")[-1]
+            reply = "好的，我这就处理。"
+            if len(summary) <= 16 and summary.startswith(("打开", "下载", "查找", "搜索", "整理")):
+                reply = f"好的，我这就为你{summary}。"
+            await self.emit("say", text=reply)
+            await self._start_task(text, source="voice")
 
     def _cancel_partial_asr(self) -> None:
         t = self._partial_asr_task
@@ -1174,6 +1221,9 @@ class SkydiveAppSession:
 
         if kind == 2:
             # 24 kHz mono PCM16 from App MicStreamer
+            if self.wake:
+                await self.wake.feed(resample_pcm16(payload, 24000, 16000))
+                return
             if len(payload) % 2:
                 return
             if self.live_on:
@@ -1251,6 +1301,8 @@ class SkydiveAppSession:
                 "session.created",
                 session=self.session_id,
                 brain="skydive-agent/0.1",
+                wake_supported=True,
+                editable_wake_word=True,
                 provider=f"{self.runtime.cfg.llm.dialect}:{self.runtime.cfg.llm.model}",
                 decider=f"low-think-json({self.runtime.cfg.llm.reflect_reasoning_effort})",
             )
@@ -1298,6 +1350,8 @@ class SkydiveAppSession:
         if etype == "input.text.append":
             text = str(d.get("text") or "").strip()
             if text:
+                if self.wake and self.wake.detector:
+                    await self.wake.standby()
                 await self._start_task(text, source="text")
             return
 
@@ -1311,10 +1365,55 @@ class SkydiveAppSession:
             self._spawn_asr_job(pcm16k)
             return
 
+        if etype == "wake.update":
+            word = d.get("word")
+            if self.wake and self.wake.state != "waiting":
+                await self.emit("wake.updated", error="请等待当前唤醒交互结束后再保存。")
+                return
+            try:
+                detector = await asyncio.to_thread(WakeDetector, self.runtime.cfg.vad.kws_threshold, word)
+            except Exception as exc:
+                await self.emit("wake.updated", error=str(exc))
+                return
+            if self.wake:
+                self.wake.detector = detector
+                self.wake.word = word
+            await self.emit("wake.updated", word=word)
+            return
+
+        if etype == "wake.ready":
+            if self.wake:
+                await self.wake.heard_prompt(d.get("token"))
+            return
+
+        if etype in ("wake.start", "live.start", "live.stop"):
+            self._disable_wake()
+            self._ptt_audio.clear()
+            self._utterance_gen += 1
+            self._cancel_partial_asr()
+            self.runtime.vad.reset()
+            for t in list(self._asr_tasks):
+                t.cancel()
+            self.runtime.set_soft_pause(False)
+
+        if etype == "wake.start":
+            self.live_on = False
+            if self._realtime_active():
+                if self._realtime:
+                    await self._realtime.cancel_current(reason="wake_unsupported")
+                await self.emit("live.state", on=False)
+                await self.emit("error", code="wake", message="请先切换到 HTTP VLM 再启用唤醒模式。")
+                return
+            if self.runtime._state in ("watching", "early_acting"):
+                await self.runtime.stop_current(reason="wake_start")
+            self.wake = WakeSession(self, d.get("word", DEFAULT_WORD))
+            await self.set_label("Loading")
+            self.wake.job = asyncio.create_task(self.wake.load())
+            return
+
         if etype == "live.start":
             self.live_on = True
             self._watch_paused_by_escape = False
-            self.runtime.vad.reset()
             if hasattr(self.runtime.asr, "prewarm"):
                 asyncio.create_task(self._prewarm_asr())
             asr_label = getattr(self.runtime.asr, "name", self.runtime.cfg.asr.model.split("/")[-1])
@@ -1329,11 +1428,6 @@ class SkydiveAppSession:
 
         if etype == "live.stop":
             self.live_on = False
-            self._utterance_gen += 1
-            self._cancel_partial_asr()
-            self.runtime.vad.reset()
-            for t in list(self._asr_tasks):
-                t.cancel()
             if self._realtime is not None:
                 await self._realtime.cancel_current(reason="live_stop")
             if self.runtime._state == "watching":
@@ -1360,13 +1454,16 @@ class SkydiveAppSession:
 
         if etype == "computer.input.nack":
             scope = str(d.get("scope", "user"))
+            if self.wake and scope != "escape" and self.wake.detector:
+                await self.wake.standby()
             self._watch_paused_by_escape = True
             if self._realtime is not None:
                 await self._realtime.cancel_current(reason=f"nack:{scope}")
             await self.runtime.stop_current(reason=f"nack:{scope}")
             await self._close_active_tasks("stopped", outcome="cancelled", reason=f"nack:{scope}")
             if scope == "escape":
-                if self.live_on:
+                if self.live_on or self.wake:
+                    self._disable_wake()
                     self.live_on = False
                     self.runtime.vad.reset()
                     await self.emit("live.state", on=False)
@@ -1554,7 +1651,8 @@ class SkydiveAppSession:
 
     def _on_global_esc(self, is_double: bool) -> None:
         """Called on the asyncio loop when the user presses physical Esc on macOS."""
-        busy = (not self.runtime.is_idle) or (self._asr_in_flight > 0)
+        wake_busy = self.wake and self.wake.state in ("listening", "processing", "prompt")
+        busy = wake_busy or not self.runtime.is_idle or self._asr_in_flight > 0
         if not busy and not is_double:
             return
         print(f"[ESC] Physical {'double-' if is_double else ''}Esc detected -> stopping immediately", flush=True)
@@ -1562,6 +1660,8 @@ class SkydiveAppSession:
 
     async def _handle_global_esc(self, is_double: bool) -> None:
         self._watch_paused_by_escape = True
+        if self.wake and self.wake.detector and not is_double:
+            await self.wake.standby()
         self._utterance_gen += 1
         self._cancel_partial_asr()
         for t in list(self._asr_tasks):
@@ -1571,7 +1671,8 @@ class SkydiveAppSession:
         await self.runtime.stop_current(reason="user_esc")
         await self._close_active_tasks("stopped", outcome="cancelled", reason="user_double_esc" if is_double else "user_esc")
         if is_double:
-            if self.live_on:
+            if self.live_on or self.wake:
+                self._disable_wake()
                 self.live_on = False
                 self.runtime.vad.reset()
                 await self.emit("live.state", on=False)
@@ -1601,6 +1702,7 @@ class SkydiveAppSession:
         except WebSocketDisconnect:
             pass
         finally:
+            self._disable_wake()
             if self._local_watch_task is not None:
                 self._local_watch_task.cancel()
                 await asyncio.gather(self._local_watch_task, return_exceptions=True)

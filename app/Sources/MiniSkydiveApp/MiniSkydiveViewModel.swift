@@ -26,6 +26,33 @@ final class MiniSkydiveViewModel: ObservableObject {
     @Published var phase: AgentPhase = .idle
     @Published var phaseLabel: String = "Listening"
     @Published var phaseDetail: String? = nil
+    private let speech = WakeSpeech()
+    @Published private(set) var wakeWord = UserDefaults.standard.string(forKey: "ms.wakeWord") ?? SkydiveSessionClient.defaultWakeWord
+    @Published var wakeWordDraft = ""
+    @Published private(set) var savingWakeWord = false
+    @Published var wakeWordError: String?
+
+    func saveWakeWord() {
+        guard !savingWakeWord, connection == .connected else { return }
+        let word = wakeWordDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard word.range(of: "^[一-鿿]{2,12}$", options: .regularExpression) != nil else {
+            wakeWordError = "请输入 2～12 个汉字，不含空格或标点。"
+            return
+        }
+        wakeWordError = nil
+        savingWakeWord = true
+        session.updateWakeWord(word)
+    }
+
+    @Published var wakeMode = UserDefaults.standard.bool(forKey: "ms.wakeMode") {
+        didSet {
+            defaults.set(wakeMode, forKey: "ms.wakeMode")
+            speech.stop()
+            session.wakeMode = wakeMode
+            isSpeaking = false
+            if liveEnabled && connection == .connected { session.setLive(true) }
+        }
+    }
     @Published var liveEnabled: Bool = true
     @Published var isSpeaking: Bool = false
     @Published var micLevel: Float = 0
@@ -125,6 +152,9 @@ final class MiniSkydiveViewModel: ObservableObject {
         let url = URL(string: savedWS) ?? URL(string: MiniSkydiveConstants.defaultBrainWSURL)!
         self.session = SkydiveSessionClient(wsURL: url)
         self.session.delegate = self
+        self.session.wakeMode = wakeMode
+        self.session.wakeWord = wakeWord
+        self.wakeWordDraft = wakeWord
 
         overlay.model.routeRepliesToCaptions = routeRepliesToCaptions
         overlay.virtualCursorEnabled = virtualCursorEnabled
@@ -418,6 +448,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         liveEnabled = enabled
         session.setLive(enabled)
         if !enabled {
+            speech.stop()
             isSpeaking = false
             micLevel = 0
         }
@@ -431,6 +462,7 @@ final class MiniSkydiveViewModel: ObservableObject {
     }
 
     func stopCurrentTask(scope: String = "user") {
+        speech.stop()
         session.sendStop(scope: scope)
         if scope == "escape" {
             liveEnabled = false
@@ -615,6 +647,10 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
     nonisolated func sessionDidChangeConnection(_ status: ConnectionStatus, detail: String?) {
         Task { @MainActor in
             self.connection = status
+            if status != .connected {
+                self.speech.stop()
+                self.savingWakeWord = false
+            }
             self.connectionNote = (status == .connected) ? nil : detail
             if status == .connected {
                 await self.syncConfigFromBackend()
@@ -634,6 +670,7 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
         Task { @MainActor in
             self.liveEnabled = on
             if !on {
+                self.speech.stop()
                 self.isSpeaking = false
                 self.micLevel = 0
             }
@@ -659,8 +696,31 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
         }
     }
 
+    nonisolated func sessionDidUpdateWakeWord(_ word: String?, error: String?) {
+        Task { @MainActor in
+            self.savingWakeWord = false
+            self.wakeWordError = error
+            guard let word, error == nil else { return }
+            self.defaults.set(word, forKey: "ms.wakeWord")
+            self.session.wakeWord = word
+            self.wakeWord = word
+            self.wakeWordDraft = word
+        }
+    }
+
+    nonisolated func sessionDidWake(_ text: String, token: String) {
+        Task { @MainActor in
+            guard self.wakeMode, self.liveEnabled else { return }
+            self.presentBubble(LiveBubble(text: text, isTranscript: false, isFinal: true, usesScreenCaption: false),
+                               autoDismissAfter: 1.5)
+            self.speech.stop()
+            self.speech.speak(text) { [weak session = self.session] in session?.wakeReady(token) }
+        }
+    }
+
     nonisolated func sessionDidReceiveReply(_ text: String) {
         Task { @MainActor in
+            if self.wakeMode && self.liveEnabled { self.speech.speak(text) }
             let useCaption = self.routeRepliesToCaptions && text.count <= 180
             if useCaption {
                 self.overlay.showCaption(text, ttlMs: 8000, isTranscript: false)
@@ -726,6 +786,40 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
                 LiveBubble(text: cleanMsg.isEmpty ? "Request failed" : cleanMsg, isTranscript: false, isFinal: true, usesScreenCaption: false),
                 autoDismissAfter: 9.0
             )
+        }
+    }
+}
+
+/// Only open the command window after the matching wake prompt finishes.
+@MainActor
+private final class WakeSpeech: NSObject, AVSpeechSynthesizerDelegate {
+    private let synth = AVSpeechSynthesizer()
+    private var prompt: AVSpeechUtterance?
+    private var completion: (() -> Void)?
+
+    func speak(_ text: String, completion: (() -> Void)? = nil) {
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        if let completion {
+            self.prompt = utterance
+            self.completion = completion
+        }
+        synth.delegate = self
+        synth.speak(utterance)
+    }
+
+    func stop() {
+        completion = nil
+        prompt = nil
+        synth.stopSpeaking(at: .immediate)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            guard self.prompt === utterance else { return }
+            self.prompt = nil
+            self.completion?()
+            self.completion = nil
         }
     }
 }
