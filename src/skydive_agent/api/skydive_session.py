@@ -884,6 +884,8 @@ class SkydiveAppSession:
         outcome: str | None = None,
         reason: str | None = None,
     ) -> None:
+        if self.wake:
+            self.wake.stop_feedback()
         eff_outcome = outcome or ("completed" if final_state == "done" else "cancelled")
         closed_ids: list[str] = []
 
@@ -932,6 +934,8 @@ class SkydiveAppSession:
                     else:
                         self._consecutive_watch_noops = 0
                 if verb != "noop":
+                    if self.wake:
+                        self.wake.stop_feedback()
                     await self.set_label("Working", detail="Action")
             elif ev.type == "reflection.started":
                 await self.set_label("Working", detail="Planning")
@@ -1016,7 +1020,7 @@ class SkydiveAppSession:
         except Exception:
             pass
 
-    async def _start_task(self, text: str, *, source: str) -> None:
+    async def _start_task(self, text: str, *, source: str, wake_request: bool = False) -> None:
         goal = text.strip()
         if not goal:
             return
@@ -1072,10 +1076,13 @@ class SkydiveAppSession:
         self._tasks[tid] = rec
         await self.emit("task.updated", **rec)
         await self.set_label("Working", detail="Action")
-        await self.runtime.submit_text(goal, source=source, wait=False)
+        await self.runtime.submit_text(goal, source=source, wait=False, wake_request=wake_request)
+        if wake_request and self.wake:
+            self.wake.start_feedback()
 
     def _disable_wake(self):
         if self.wake:
+            self.wake.stop_feedback()
             self.wake.cancel()
             self.wake = None
 
@@ -1095,16 +1102,7 @@ class SkydiveAppSession:
         elif command in {"继续", "继续执行", "继续任务"} and not self.runtime.is_idle:
             await self.emit("say", text="好的，继续执行。")
         else:
-            summary = re.sub(r"^(?:请)?(?:帮我|给我|替我)", "", command)
-            # For multi-step requests, acknowledge the final action without reading the whole transcript.
-            target = re.search(r"(?:找到|查找|搜索)([^，。！？]{1,24})进行(下载|保存|整理)$", summary)
-            if target:
-                summary = target[2] + target[1].split("的")[-1]
-            reply = "好的，我这就处理。"
-            if len(summary) <= 16 and summary.startswith(("打开", "下载", "查找", "搜索", "整理")):
-                reply = f"好的，我这就为你{summary}。"
-            await self.emit("say", text=reply)
-            await self._start_task(text, source="voice")
+            await self._start_task(text, source="voice", wake_request=True)
 
     def _cancel_partial_asr(self) -> None:
         t = self._partial_asr_task

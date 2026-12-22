@@ -48,6 +48,16 @@ _FAST_OUTPUT = (
     "Emit exactly one GUI command, or stream the full sequence of screen overlay lines followed by done, "
     'or reply with `say "..."` + `done` (never output `noop` to a direct user request). No thinking or prose.'
 )
+_WAKE_OUTPUT = (
+    "Wake voice request (this turn only). Use the user's language. "
+    "For conversation, introductions or questions, answer directly with say + done, "
+    "without an acknowledgment. If essential details are missing, ask one concise "
+    "clarifying question with say + done. For simple tasks, act directly. "
+    "For a long or multi-step task, first emit one brief task-specific say line, "
+    "then exactly one executable action on the next line in this same response. "
+    "Never end the task on an acknowledgment, repeat it, or use generic filler. "
+    "Keep the usual overlay format. No noop, thinking or prose."
+)
 
 
 class SkyDiveRuntime:
@@ -588,6 +598,7 @@ class SkyDiveRuntime:
         *,
         source: str = "text",
         wait: bool = True,
+        wake_request: bool = False,
     ) -> dict[str, Any]:
         goal = text.strip()
         if not goal:
@@ -612,7 +623,7 @@ class SkyDiveRuntime:
         self._state = "running"
         self.history.log_user_input(goal, source=source)
         await self._emit("input.accepted", source=source, text=goal)
-        self._active_task = asyncio.create_task(self._run_goal(goal, source=source))
+        self._active_task = asyncio.create_task(self._run_goal(goal, source=source, wake_request=wake_request))
         if wait:
             return await self._active_task
         return {"status": "started", "goal": goal, "source": source}
@@ -880,6 +891,7 @@ class SkyDiveRuntime:
         goal: str,
         *,
         source: str,
+        wake_request: bool = False,
         proactive_watch: bool = False,
         watch_frame: ScreenFrame | None = None,
         change_ratio: float = 0.0,
@@ -1055,7 +1067,7 @@ class SkyDiveRuntime:
                         f"{frame_info}\n"
                         f"{_res_note(attach_frame)}"
                         f"Step: {step}/{self.cfg.agent.max_steps_per_task}\n"
-                        + _FAST_OUTPUT
+                        + (_WAKE_OUTPUT if wake_request else _FAST_OUTPUT)
                     )
                 elif step == 1:
                     attach_frame = initial_frame
@@ -1065,7 +1077,7 @@ class SkyDiveRuntime:
                         f"New user request ({source}): {goal}\n"
                         f"{_res_note(attach_frame)}"
                         f"Step: {step}/{self.cfg.agent.max_steps_per_task}\n"
-                        + _FAST_OUTPUT
+                        + (_WAKE_OUTPUT if wake_request else _FAST_OUTPUT)
                     )
                 elif not from_reflect:
                     # Fast closed-loop continuation: feed the freshly captured post-action screenshot

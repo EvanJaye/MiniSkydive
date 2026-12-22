@@ -24,6 +24,21 @@ class WakeSession:
         self.replied = False
         self.job = None
         self.timer = None
+        self.feedback = None
+
+    def start_feedback(self):
+        async def show_thinking():
+            await asyncio.sleep(1.5)
+            if self.session.wake is self and self.state == "waiting":
+                await self.session.set_label("Working", detail="Thinking")
+
+        self.stop_feedback()
+        self.feedback = asyncio.create_task(show_thinking())
+
+    def stop_feedback(self):
+        if self.feedback:
+            self.feedback.cancel()
+            self.feedback = None
 
     async def load(self):
         try:
@@ -74,6 +89,7 @@ class WakeSession:
 
     async def feed(self, pcm):
         if self.state == "waiting" and self.detector.feed(pcm):
+            self.stop_feedback()
             self.state = "prompt"
             self.session.runtime.set_soft_pause(True, timeout=None)
             self.prompt = uuid.uuid4().hex

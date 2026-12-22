@@ -11,6 +11,7 @@ from skydive_agent.audio.kws import DEFAULT_WORD, keyword_line
 from skydive_agent.api.skydive_session import MEDIA_HEADER, SkydiveAppSession
 from skydive_agent.audio.asr import MockASR
 from skydive_agent.config import AppConfig, VADConfig
+from skydive_agent.llm.client import LLMCallResult
 
 
 class Detector:
@@ -72,13 +73,13 @@ def test_wake_session(tmp_path, monkeypatch):
         assert w.state == "listening" and not asr.calls
         await audio(bytes(60000))
         await w.job
-        session.runtime.submit_text.assert_awaited_once_with(asr.text, source="voice", wait=False)
+        session.runtime.submit_text.assert_awaited_once_with(asr.text, source="voice", wait=False, wake_request=True)
         assert w.state == "waiting" and asr.calls == 1
         await audio(speech + bytes(60000))
         assert asr.calls == 1
         events = [json.loads(call.args[0]) for call in session.ws.send_text.call_args_list]
         assert [e["data"]["text"] for e in events if e["type"] == "wake.prompt"] == ["我在"]
-        assert [e["data"]["text"] for e in events if e["type"] == "say"] == ["好的，我这就为你打开邮箱。"]
+        assert [e["data"]["text"] for e in events if e["type"] == "say"] == []
 
         w.detector.trigger = True
         await audio(speech)
@@ -145,3 +146,63 @@ def test_chinese_keyword_encoding(tmp_path):
     for word in ("", "你", "你好" * 7, "你好 小飞", "小飞\n@abc", "你好Jarvis", "小爱"):
         with pytest.raises(ValueError):
             keyword_line(word, tokens)
+
+
+def test_wake_feedback_and_direct_reply(tmp_path):
+    async def run():
+        cfg = AppConfig(vad=VADConfig(backend="energy"))
+        cfg.context.runs_dir = str(tmp_path)
+        cfg.agent.dry_run = True
+        cfg.agent.auto_capture_screen = False
+        session = SkydiveAppSession(AsyncMock(), SkyDiveRuntime(cfg, asr=MockASR()))
+        session.wake = w = wake.WakeSession(session, DEFAULT_WORD)
+        w.state = "waiting"
+        session._frame_ready.set()
+        prompts = []
+
+        async def stream(messages):
+            prompts.append(str(messages[-1]))
+            if len(prompts) == 1:
+                await asyncio.sleep(1.6)
+            yield 'say "我是 MiniSkydive。"\ndone "answered"\n'
+
+        rt = session.runtime
+        rt.llm.stream_fast_action = stream
+        rt._server_len_checked = True
+        for _ in range(2):
+            await session.accept_wake_command("请简单介绍一下你自己")
+            await rt._active_task
+            assert w.feedback is None
+        events = [json.loads(c.args[0]) for c in session.ws.send_text.call_args_list]
+        assert [e["data"]["text"] for e in events if e["type"] == "say"] == ["我是 MiniSkydive。"] * 2
+        assert sum(e["data"].get("detail") == "Thinking" for e in events) == 1
+        session._disable_wake()
+        await rt.submit_text("请简单介绍一下你自己", source="voice")
+        assert ["Wake voice request" in p for p in prompts] == [True, True, False]
+
+    asyncio.run(run())
+
+
+def test_wake_confirmation_continues_task(tmp_path):
+    async def run():
+        cfg = AppConfig(vad=VADConfig(backend="energy"))
+        cfg.context.runs_dir = str(tmp_path)
+        cfg.agent.dry_run = True
+        cfg.agent.auto_capture_screen = False
+        rt = SkyDiveRuntime(cfg, asr=MockASR())
+        rt._server_len_checked = True
+        responses = iter(['say "我来查找并下载发票。"\nopen_app "Mail"\n', 'done "finished"\n'])
+
+        async def stream(messages):
+            yield next(responses)
+
+        rt.llm.stream_fast_action = stream
+        rt.llm.reflect_low_thinking = AsyncMock(return_value=LLMCallResult(
+            content='{"task_completed":true,"should_continue":false,"next_action_plan":""}',
+            elapsed_ms=1,
+        ))
+        result = await rt.submit_text("打开邮箱查找并下载发票", source="voice", wake_request=True)
+        assert result["status"] == "completed", result
+        assert len(result["steps"]) == 2
+
+    asyncio.run(run())

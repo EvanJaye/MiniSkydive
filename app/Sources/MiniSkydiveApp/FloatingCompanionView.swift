@@ -199,7 +199,9 @@ struct FloatingCompanionView: View {
                         Circle()
                             .fill(vm.liveEnabled ? info.color.opacity(0.18) : Color.primary.opacity(0.08))
                             .frame(width: 30, height: 30)
-                        if vm.liveEnabled {
+                        if vm.wakeMode && vm.liveEnabled && info.label == "THINKING" {
+                            ProgressView().controlSize(.small).tint(info.color)
+                        } else if vm.liveEnabled {
                             BarWaveform(speaking: vm.isSpeaking, level: Double(vm.micLevel), color: info.color)
                         } else {
                             Image(systemName: "mic.slash.fill")
