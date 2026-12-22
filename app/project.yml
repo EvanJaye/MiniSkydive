@@ -1,0 +1,40 @@
+name: MiniSkydive
+options:
+  deploymentTarget:
+    macOS: "14.0"
+targets:
+  MiniSkydiveKit:
+    type: library.static
+    platform: macOS
+    sources: [Sources/MiniSkydiveKit]
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        DEFINES_MODULE: YES
+  MiniSkydive Dev:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/MiniSkydiveApp
+      - Resources/AppIcon.icns
+      - Resources/BrandMark.png
+    dependencies:
+      - target: MiniSkydiveKit
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.miniskydive.app.dev
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Resources/Dev-Info.plist
+        INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: MiniSkydive listens to your voice for spoken instructions.
+        INFOPLIST_KEY_NSAppleEventsUsageDescription: MiniSkydive uses Apple Events to coordinate apps on your Mac.
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "0.2.0"
+    scheme:
+      gatherCoverageData: false

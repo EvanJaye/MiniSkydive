@@ -224,6 +224,14 @@ cp .env.example .env.local
 
 > 首次启动请在 **系统设置 → 隐私与安全性** 中授予 `MiniSkydive` 的 **麦克风**、**辅助功能** 和 **屏幕录制** 权限。（通过 `.dmg` 安装请先拖入 **应用程序**；如首次打开遇到 macOS 未公证安全提示，前往 **系统设置 → 隐私与安全性** 底部点击 **「仍要打开」**，或终端执行 `xattr -cr /Applications/MiniSkydive.app` 即可。）
 
+**在 Xcode 中调试 macOS 开发版**
+
+1. 运行过 `./install.sh` 后，在 Xcode 的 Accounts 中准备好 Apple Development 证书。创建 `app/Signing.local.xcconfig`，写入 `DEVELOPMENT_TEAM = 你的团队ID`。这个文件仅用于本机。
+2. 打开 [MiniSkydive.xcodeproj](app/MiniSkydive.xcodeproj)，选择 **MiniSkydive Dev → My Mac**，按 **⌘R**。首次运行时给 **MiniSkydive Dev** 单独授权，按系统提示退出并重新运行。
+3. 后续沿用该工程、签名证书和开发版标识 `ai.miniskydive.app.dev`。直接打开 `Package.swift` 运行的可执行文件有独立的权限身份。开发版与发布版共用本地 Brain 服务，建议一次只运行一个客户端。
+
+工程由 [project.yml](app/project.yml) 生成，日常调试可直接打开。增删客户端源文件或调整工程配置时，在 `app` 目录运行 `xcodegen generate` 更新工程。
+
 <br />
 
 ## 快捷键与常用命令

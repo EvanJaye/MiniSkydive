@@ -32,3 +32,5 @@ android/app/build/
 android/app/libs/*.aar
 android/app/src/main/assets/models/
 android/keystore/
+
+/.idea/

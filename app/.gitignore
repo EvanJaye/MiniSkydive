@@ -3,3 +3,7 @@ build/
 .swiftpm/
 *.xcodeproj
 Package.resolved
+!MiniSkydive.xcodeproj/
+MiniSkydive.xcodeproj/xcuserdata/
+MiniSkydive.xcodeproj/project.xcworkspace/
+Signing.local.xcconfig
