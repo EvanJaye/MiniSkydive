@@ -218,7 +218,7 @@ struct FloatingCompanionView: View {
                 .clipShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help(vm.liveEnabled ? "Click to pause 24/7 voice & vision (⌃Space)" : "Click to start 24/7 voice & vision (⌃Space)")
+            .help(vm.liveEnabled ? "Click to pause 24/7 voice & vision (\(vm.hotkeys.label(.toggleVoice)))" : "Click to start 24/7 voice & vision (\(vm.hotkeys.label(.toggleVoice)))")
 
             // Center: Direct inline prompt input
             TextField(info.busy ? "Ask MiniSkydive…" : "Ask MiniSkydive, or just speak…", text: $vm.draftText)
@@ -268,7 +268,7 @@ struct FloatingCompanionView: View {
                 barIconButton(
                     "paintbrush.pointed",
                     active: drawer == .ink || vm.overlay.model.drawModeActive || vm.overlay.model.hasActiveInk,
-                    help: "Screen ink and captions (⌥D to draw)"
+                    help: "Screen ink and captions (\(vm.hotkeys.label(.toggleDraw)) to draw)"
                 ) {
                     drawer = (drawer == .ink) ? .none : .ink
                 }
@@ -478,7 +478,7 @@ struct FloatingCompanionView: View {
     private var inkDrawerCard: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
-                Toggle("Draw on Screen (⌥D)", isOn: Binding(
+                Toggle("Draw on Screen (\(vm.hotkeys.label(.toggleDraw)))", isOn: Binding(
                     get: { vm.overlay.model.drawModeActive },
                     set: { vm.overlay.setDrawMode($0) }
                 ))
@@ -742,7 +742,7 @@ struct FloatingCompanionView: View {
             }
 
             HStack(spacing: 12) {
-                Text("⌃Space Voice · ⌥Space Show/Hide Bar · Esc×2 Pause")
+                Text("\(vm.hotkeys.label(.toggleVoice)) Voice · \(vm.hotkeys.label(.toggleBar)) Show/Hide Bar · Esc×2 Pause")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()

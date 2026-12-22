@@ -70,7 +70,7 @@ final class SkydiveInkToolbar: NSPanel {
         draw.title = drawing ? " Done" : " Draw"
         draw.image = NSImage(systemSymbolName: drawing ? "checkmark" : "pencil", accessibilityDescription: nil)
         draw.contentTintColor = drawing ? .systemMint : .white
-        draw.toolTip = drawing ? "Resume click-through (⌥D)" : "Draw on screen (⌥D)"
+        draw.toolTip = drawing ? "Resume click-through" : "Draw on screen"
         brush.title = marker ? " Marker" : " Pen"
         brush.image = NSImage(systemSymbolName: marker ? "highlighter" : "pencil.tip", accessibilityDescription: nil)
         brush.contentTintColor = marker ? .systemYellow : .white

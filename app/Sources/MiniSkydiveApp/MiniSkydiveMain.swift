@@ -50,7 +50,7 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
             self?.toggleFloatingPanel(focus: true)
         }
 
-        // Keep the Floating Bar clickable above the full-screen Metal ink canvas during Draw mode (⌥D)
+        // Keep the Floating Bar clickable above the full-screen Metal ink canvas during Draw mode
         vm.overlay.model.$drawModeActive
             .receive(on: DispatchQueue.main)
             .sink { [weak self] drawing in
@@ -122,7 +122,8 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
     /// Route Cmd+V/C/X/A/Z directly to the focused text field even inside a `.nonactivatingPanel`
     /// (where `NSApp.isActive` is false and menu-bar key equivalents would otherwise be ignored).
     private func installEditShortcutMonitor() {
-        editKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        editKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak vm] event in
+            guard vm?.hotkeys.recording == nil else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             guard flags.contains(.command), !flags.contains(.control), !flags.contains(.option) else {
                 return event
@@ -166,17 +167,26 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu()
-        let toggleBar = NSMenuItem(title: "Show / Hide Floating Bar (⌥Space)", action: #selector(menuToggleBar), keyEquivalent: "")
+        let toggleBar = NSMenuItem(title: "", action: #selector(menuToggleBar), keyEquivalent: "")
         toggleBar.target = self
         menu.addItem(toggleBar)
 
-        let toggleLive = NSMenuItem(title: "Toggle Live Voice (⌃Space)", action: #selector(menuToggleLive), keyEquivalent: "")
+        let toggleLive = NSMenuItem(title: "", action: #selector(menuToggleLive), keyEquivalent: "")
         toggleLive.target = self
         menu.addItem(toggleLive)
 
-        let toggleDraw = NSMenuItem(title: "Draw on Screen (⌥D)", action: #selector(menuToggleDraw), keyEquivalent: "")
+        let toggleDraw = NSMenuItem(title: "", action: #selector(menuToggleDraw), keyEquivalent: "")
         toggleDraw.target = self
         menu.addItem(toggleDraw)
+        vm.hotkeys.$bindings.sink { [weak vm] _ in
+            vm?.objectWillChange.send()
+        }.store(in: &cancellables)
+        vm.hotkeys.$bindings.receive(on: DispatchQueue.main).sink { [weak vm] _ in
+            guard let keys = vm?.hotkeys else { return }
+            toggleBar.title = "Show / Hide Floating Bar (\(keys.label(.toggleBar)))"
+            toggleLive.title = "Toggle Live Voice (\(keys.label(.toggleVoice)))"
+            toggleDraw.title = "Draw on Screen (\(keys.label(.toggleDraw)))"
+        }.store(in: &cancellables)
 
         menu.addItem(.separator())
 

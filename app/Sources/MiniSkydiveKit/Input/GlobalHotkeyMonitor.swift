@@ -1,10 +1,11 @@
 import AppKit
 import Carbon.HIToolbox
 import Foundation
+import Combine
 
-/// Clean-room global Carbon shortcut manager (`⌃Space`, `⌥Space`, `⌥D`)
+/// Configurable global Carbon shortcuts
 /// plus physical `Esc` / `Esc×2` safety stop detector.
-public final class GlobalHotkeyMonitor {
+public final class GlobalHotkeyMonitor: ObservableObject {
     public var onToggleVoiceMute: (() -> Void)?
     public var onToggleFloatingBar: (() -> Void)?
     public var onToggleDrawMode: (() -> Void)?
@@ -16,13 +17,103 @@ public final class GlobalHotkeyMonitor {
     private var lastEscapeTime: TimeInterval = 0
 
     private static let signature: OSType = 0x4D53_4B59 // 'MSKY'
-    private enum HotkeyID: UInt32 {
-        case toggleVoice = 1
-        case toggleBar = 2
-        case toggleDraw = 3
+    private let defaults: UserDefaults
+    private static let preference = "globalShortcuts"
+    @Published public private(set) var bindings: [HotkeyAction: Shortcut]
+    @Published public private(set) var recording: HotkeyAction?
+    @Published public private(set) var message: String?
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        bindings = defaults.data(forKey: Self.preference).flatMap {
+            try? JSONDecoder().decode([HotkeyAction: Shortcut].self, from: $0)
+        } ?? [:]
     }
 
-    public init() {}
+    public func label(_ action: HotkeyAction) -> String {
+        (bindings[action] ?? action.standard).label
+    }
+
+    public func beginRecording(_ action: HotkeyAction) {
+        unregisterKeys()
+        message = nil
+        recording = action
+    }
+
+    public func cancelRecording() {
+        guard recording != nil else { return }
+        recording = nil
+        message = nil
+        registerKeys()
+    }
+
+    private func capture(_ event: NSEvent, for action: HotkeyAction) {
+        guard !event.isARepeat else { return }
+        if event.keyCode == kVK_Escape {
+            cancelRecording()
+            return
+        }
+        guard let key = Shortcut(code: Int(event.keyCode), flags: event.modifierFlags,
+                                 characters: event.characters(byApplyingModifiers: []) ?? event.charactersIgnoringModifiers ?? "") else {
+            message = "Include ⌃ Control, ⌥ Option or ⌘ Command with a key."
+            return
+        }
+        _ = assign(action, key: key)
+    }
+
+    func assign(_ action: HotkeyAction, key: Shortcut) -> Bool {
+        if HotkeyAction.allCases.contains(where: { $0 != action && (bindings[$0] ?? $0.standard) == key }) {
+            message = "That shortcut is already assigned. Try another combination."
+            return false
+        }
+        var next = bindings
+        next[action] = key
+        return apply(next, changing: action)
+    }
+
+    public func restoreDefaults() {
+        _ = apply([:])
+    }
+
+    private func apply(_ next: [HotkeyAction: Shortcut], changing: HotkeyAction? = nil) -> Bool {
+        recording = nil
+        message = nil
+        unregisterKeys()
+        if eventHandlerRef != nil {
+            for action in HotkeyAction.allCases {
+                let key = next[action] ?? action.standard
+                if !registerOne(action, key) {
+                    if let changing, changing != action {
+                        message = key.label + " is unavailable. Choose another shortcut."
+                        continue
+                    }
+                    unregisterKeys()
+                    message = "Cannot register " + key.label + ". Previous shortcuts kept."
+                    registerKeys()
+                    return false
+                }
+            }
+        }
+        bindings = next
+        defaults.set(try? JSONEncoder().encode(next), forKey: Self.preference)
+        return true
+    }
+
+    private func unregisterKeys() {
+        for ref in hotKeyRefs {
+            UnregisterEventHotKey(ref)
+        }
+        hotKeyRefs.removeAll()
+    }
+
+    private func registerKeys() {
+        guard eventHandlerRef != nil else { return }
+        for action in HotkeyAction.allCases {
+            if !registerOne(action, bindings[action] ?? action.standard) {
+                message = label(action) + " is unavailable. Choose another shortcut."
+            }
+        }
+    }
 
     deinit {
         stop()
@@ -34,10 +125,7 @@ public final class GlobalHotkeyMonitor {
     }
 
     public func stop() {
-        for ref in hotKeyRefs {
-            UnregisterEventHotKey(ref)
-        }
-        hotKeyRefs.removeAll()
+        unregisterKeys()
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)
             eventHandlerRef = nil
@@ -71,7 +159,8 @@ public final class GlobalHotkeyMonitor {
                 )
                 guard err == noErr else { return noErr }
                 DispatchQueue.main.async {
-                    switch HotkeyID(rawValue: hotKeyID.id) {
+                    guard monitor.recording == nil else { return }
+                    switch HotkeyAction(rawValue: hotKeyID.id) {
                     case .toggleVoice: monitor.onToggleVoiceMute?()
                     case .toggleBar: monitor.onToggleFloatingBar?()
                     case .toggleDraw: monitor.onToggleDrawMode?()
@@ -85,20 +174,21 @@ public final class GlobalHotkeyMonitor {
             selfPtr,
             &eventHandlerRef
         )
-        guard status == noErr else { return }
+        guard status == noErr else {
+            message = "Could not start global shortcuts."
+            return
+        }
 
-        registerOne(id: .toggleVoice, keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey))
-        registerOne(id: .toggleBar, keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))
-        registerOne(id: .toggleDraw, keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(optionKey))
+        registerKeys()
     }
 
-    private func registerOne(id: HotkeyID, keyCode: UInt32, modifiers: UInt32) {
+    private func registerOne(_ action: HotkeyAction, _ key: Shortcut) -> Bool {
         var ref: EventHotKeyRef?
-        let hkID = EventHotKeyID(signature: Self.signature, id: id.rawValue)
-        if RegisterEventHotKey(keyCode, modifiers, hkID, GetApplicationEventTarget(), 0, &ref) == noErr,
-           let ref {
-            hotKeyRefs.append(ref)
-        }
+        let id = EventHotKeyID(signature: Self.signature, id: action.rawValue)
+        guard RegisterEventHotKey(UInt32(key.code), key.modifiers, id, GetApplicationEventTarget(), 0, &ref) == noErr,
+              let ref else { return false }
+        hotKeyRefs.append(ref)
+        return true
     }
 
     private func installEscapeMonitors() {
@@ -108,6 +198,10 @@ public final class GlobalHotkeyMonitor {
             keyMonitors.append(global)
         }
         if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] ev in
+            if let action = self?.recording {
+                self?.capture(ev, for: action)
+                return nil
+            }
             self?.handleKeyDown(ev)
             return ev
         }) {

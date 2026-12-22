@@ -45,7 +45,7 @@ struct SettingsWindowView: View {
                 case .api: apiTab
                 case .general: generalTab
                 case .permissions: permissionsTab
-                case .shortcuts: shortcutsTab
+                case .shortcuts: ShortcutSettings(monitor: vm.hotkeys)
                 }
             }
             .formStyle(.grouped)
@@ -242,26 +242,68 @@ struct SettingsWindowView: View {
             }
         }
     }
+}
 
-    private var shortcutsTab: some View {
+private struct ShortcutSettings: View {
+    @ObservedObject var monitor: GlobalHotkeyMonitor
+
+    var body: some View {
         Form {
-            Section("Global Shortcuts") {
-                shortcutRow("⌃Space", "Mute / resume 7×24 live voice listening")
-                shortcutRow("⌥Space", "Show or hide the Floating Companion Bar")
-                shortcutRow("⌥D", "Toggle interactive Metal screen drawing mode")
-                shortcutRow("Esc", "Clear screen ink / stop the current task")
-                shortcutRow("Esc × 2", "Pause 7×24 voice & screen watch immediately")
+            Section {
+                row(.toggleBar, "Floating bar", "menubar.rectangle")
+                row(.toggleVoice, "Live voice", "mic")
+                row(.toggleDraw, "Draw on screen", "pencil.tip")
+            } header: {
+                HStack {
+                    Text("Global Shortcuts")
+                    Spacer()
+                    Button("Restore Defaults") { monitor.restoreDefaults() }
+                        .buttonStyle(.link)
+                }
+            } footer: {
+                if let message = monitor.message {
+                    Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                } else {
+                    Text(monitor.recording == nil
+                         ? "Click a shortcut to change it. Changes apply immediately."
+                         : "Press a key with ⌃ Control, ⌥ Option or ⌘ Command. Esc cancels.")
+                }
             }
+            Section("Safety Controls · Fixed") {
+                LabeledContent("Clear ink or stop the task", value: "Esc")
+                LabeledContent("Pause voice and screen watch", value: "Esc × 2")
+            }
+        }
+        .onDisappear { monitor.cancelRecording() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            monitor.cancelRecording()
         }
     }
 
-    private func shortcutRow(_ keys: String, _ desc: String) -> some View {
-        HStack {
-            Text(keys)
-                .font(.system(.body, design: .monospaced).weight(.semibold))
-                .frame(width: 90, alignment: .leading)
-            Text(desc)
-                .foregroundStyle(.secondary)
+    private func row(_ action: HotkeyAction, _ title: String, _ icon: String) -> some View {
+        let active = monitor.recording == action
+        return HStack {
+            Image(systemName: icon)
+                .foregroundStyle(MSDesign.indigo)
+                .frame(width: 22)
+            Text(title)
+            Spacer()
+            Button {
+                if active { monitor.cancelRecording() }
+                else { monitor.beginRecording(action) }
+            } label: {
+                Text(active ? "Press keys…" : monitor.label(action))
+                    .font(.system(.body, design: .monospaced).weight(.medium))
+                    .frame(minWidth: 100)
+                    .padding(.vertical, 5)
+                    .foregroundStyle(active ? .white : .primary)
+                    .background(active ? MSDesign.indigo : Color.primary.opacity(0.07),
+                                in: RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Change " + title + " shortcut")
+            .accessibilityValue(monitor.label(action))
         }
+        .padding(.vertical, 3)
     }
 }
