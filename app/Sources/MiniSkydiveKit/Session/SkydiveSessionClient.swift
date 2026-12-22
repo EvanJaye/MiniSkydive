@@ -567,6 +567,11 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                 notifyMain { $0.sessionDidMoveVirtualCursor(atDisplayPoint: pt, verb: verb) }
             }
 
+        case "display.follow_front":
+            DispatchQueue.main.async { [weak self] in
+                self?.screenCapture.tracker.didAct(now: ProcessInfo.processInfo.systemUptime)
+            }
+
         case "task.updated":
             guard let tid = d["task_id"] as? String else { return }
             let record = TaskRecord(
@@ -575,6 +580,9 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                 state: (d["state"] as? String) ?? "active",
                 notes: (d["notes"] as? [String]) ?? []
             )
+            DispatchQueue.main.async { [weak self] in
+                self?.screenCapture.tracker.updateTask(tid, active: record.state == "active")
+            }
             notifyMain { $0.sessionDidUpdateTask(record) }
 
         case "media.frame.request":
@@ -597,6 +605,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                         "request_id": requestId,
                         "ok": true,
                         "seq": Int(meta.sequence),
+                        "display": meta.displayId,
                     ])
                 }
             }
@@ -619,6 +628,10 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                 for cmd in cmds {
                     let frameSz = self.screenCapture.latestFrameSize
                     let dispId = self.screenCapture.activeDisplayId
+                    if let display = cmd.displayId, display != Int(dispId) || !self.screenCapture.isCapturing {
+                        results.append(["cmd_id": cmd.cmdId, "ok": false, "error": "display_changed"])
+                        continue
+                    }
                     if let parsed = QuartzActionExecutor.parse(line: cmd.line) {
                         let bounds = CGDisplayBounds(cmd.displayId.map { CGDirectDisplayID($0) } ?? dispId)
                         let pointerInfo: (pt: CGPoint, isClick: Bool, verb: String)? = {
@@ -643,6 +656,9 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                                 }
                             }
                         }
+                    }
+                    if cmd.mode == "drive", !cmd.line.hasPrefix("move "), !cmd.line.hasPrefix("scroll ") {
+                        await MainActor.run { self.screenCapture.tracker.didAct(now: ProcessInfo.processInfo.systemUptime) }
                     }
                     let outcome = await self.executor.execute(
                         command: cmd,

@@ -27,6 +27,7 @@
 		C53DB61D80C4B2EB297AF1A4 /* SkydiveSessionClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 372FACC8F191C5BB93D28644 /* SkydiveSessionClient.swift */; };
 		CF0ACF41702AE3DFCE758439 /* BrainLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27504A20B05B476741B718B2 /* BrainLauncher.swift */; };
 		D757B63F5DAC565C0CBD13F0 /* MiniSkydiveMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36267261764D34E2CA23F60B /* MiniSkydiveMain.swift */; };
+		E202CA1EE54C3778662953F8 /* DisplayTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFB19096B0CB4D1275E6354E /* DisplayTracker.swift */; };
 		F79AA7E4F776E4B27B6CA1E4 /* MicCaptureEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE9297F1E5AA223E3CD3CBAD /* MicCaptureEngine.swift */; };
 /* End PBXBuildFile section */
 
@@ -64,6 +65,7 @@
 		CF60D53ECBF33C3C9C5DDB33 /* SettingsWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowView.swift; sourceTree = "<group>"; };
 		DD22C6398B142C101581A20B /* GlobalHotkeyMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalHotkeyMonitor.swift; sourceTree = "<group>"; };
 		ED3E6A77F78680C578A7F9BD /* Shortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shortcut.swift; sourceTree = "<group>"; };
+		EFB19096B0CB4D1275E6354E /* DisplayTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayTracker.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -184,6 +186,7 @@
 		FBE7CA8B04ED9D22A04F20A7 /* Capture */ = {
 			isa = PBXGroup;
 			children = (
+				EFB19096B0CB4D1275E6354E /* DisplayTracker.swift */,
 				AE9297F1E5AA223E3CD3CBAD /* MicCaptureEngine.swift */,
 				6659704317696C586E7D17BE /* ScreenCaptureEngine.swift */,
 			);
@@ -315,6 +318,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				CF0ACF41702AE3DFCE758439 /* BrainLauncher.swift in Sources */,
+				E202CA1EE54C3778662953F8 /* DisplayTracker.swift in Sources */,
 				32DAFDF25D384FFC00EF511F /* GlobalHotkeyMonitor.swift in Sources */,
 				F79AA7E4F776E4B27B6CA1E4 /* MicCaptureEngine.swift in Sources */,
 				4725F301422F8A315BD4FD9C /* MiniSkydiveTypes.swift in Sources */,

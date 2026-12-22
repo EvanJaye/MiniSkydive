@@ -149,13 +149,23 @@ public final class OverlayController {
         }
     }
 
+    private func localPoint(_ point: CGPoint) -> CGPoint? {
+        guard let scr = NSScreen.screens.first(where: { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+            return CGDisplayBounds(id.uint32Value).contains(point)
+        }), let primary = NSScreen.screens.first else { return nil }
+        if screen != scr {
+            screen = scr
+            canvasPanel?.setFrame(scr.frame, display: true)
+        }
+        return CGPoint(x: point.x - scr.frame.minX, y: primary.frame.maxY - point.y - scr.frame.minY)
+    }
+
     /// Animate a crisp expanding cyan ring at a global Quartz display point (top-left origin) on GUI click.
     public func showClickRipple(atDisplayPoint globalTopLeft: CGPoint) {
-        guard let root = rootView, let rootLayer = root.layer, let scr = screen else { return }
-        let localX = globalTopLeft.x - scr.frame.minX
-        // Convert top-left Quartz Y into AppKit view bottom-left Y
-        let localY = scr.frame.height - (globalTopLeft.y - scr.frame.minY)
-        guard localX >= -20, localY >= -20, localX <= scr.frame.width + 20, localY <= scr.frame.height + 20 else { return }
+        guard let root = rootView, let rootLayer = root.layer, let local = localPoint(globalTopLeft) else { return }
+        let localX = local.x
+        let localY = local.y
 
         let radius: CGFloat = 16
         let ring = CAShapeLayer()
@@ -188,10 +198,9 @@ public final class OverlayController {
 
     /// Smoothly glide a non-intrusive glowing AI virtual cursor arrow + badge across the click-through overlay.
     public func showVirtualCursor(atDisplayPoint globalTopLeft: CGPoint, verb: String = "move") {
-        guard virtualCursorEnabled, let root = rootView, let rootLayer = root.layer, let scr = screen else { return }
-        let localX = globalTopLeft.x - scr.frame.minX
-        let localY = scr.frame.height - (globalTopLeft.y - scr.frame.minY)
-        guard localX >= -30, localY >= -30, localX <= scr.frame.width + 30, localY <= scr.frame.height + 30 else { return }
+        guard virtualCursorEnabled, let root = rootView, let rootLayer = root.layer, let local = localPoint(globalTopLeft), let scr = screen else { return }
+        let localX = local.x
+        let localY = local.y
 
         let targetPt = CGPoint(x: localX, y: localY)
         let cursor: CALayer

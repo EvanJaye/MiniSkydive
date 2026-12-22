@@ -361,6 +361,8 @@ class _SkydiveWireExecutor:
             if self._session.mode == "dry-run":
                 return ActionResult(command=cmd, ok=True, elapsed_ms=(time.perf_counter() - t0) * 1000.0, simulated=True)
             res = await self._local_executor().execute(cmd, frame)
+            if res.ok and self._session._resolved_target() == "macos":
+                await self._session.emit("display.follow_front")
             return res
 
         if verb == "open_url":
@@ -370,6 +372,8 @@ class _SkydiveWireExecutor:
             if self._session.mode == "dry-run":
                 return ActionResult(command=cmd, ok=True, elapsed_ms=(time.perf_counter() - t0) * 1000.0, simulated=True)
             res = await self._local_executor().execute(cmd, frame)
+            if res.ok and self._session._resolved_target() == "macos":
+                await self._session.emit("display.follow_front")
             return res
 
         if verb in ("stroke", "circle", "ellipse", "mouse_down", "mouse_up"):
@@ -436,6 +440,8 @@ class _SkydiveWireExecutor:
                     )
             return await self._local_executor().execute(cmd, frame)
 
+        if frame and self._session._frame_displays.get(frame.ts, self._session.display_id) != self._session.display_id:
+            return ActionResult(command=cmd, ok=False, error="display_changed", elapsed_ms=0.0)
         use_frame = self._session.latest_app_frame or frame
         wire_line, target = translate_command_to_skydive(
             cmd,
@@ -556,6 +562,7 @@ class SkydiveAppSession:
         self.modes: set[str] = {"dry-run"}
         self.drive_consent: bool = False
         self.display_id: int = 0
+        self._frame_displays: dict[float, int] = {}
         self.target_app: str | None = None
         self.status_label: str = "Listening"
         self.status_detail: str | None = None
@@ -698,6 +705,13 @@ class SkydiveAppSession:
             adb_serial=cfg_a.adb_serial,
             adb_path=cfg_a.adb_path,
         )
+
+    def _record_display(self, frame: ScreenFrame, display: int) -> None:
+        self._frame_displays[frame.ts] = display
+        if len(self._frame_displays) > 128:
+            del self._frame_displays[next(iter(self._frame_displays))]
+        if frame.seq == self.latest_app_seq:
+            self.display_id = display
 
     def _provide_latest_frame(self, seq: int) -> ScreenFrame:
         max_edge = max(640, self.runtime.cfg.agent.watch_max_edge)
@@ -1313,7 +1327,11 @@ class SkydiveAppSession:
             if self._resolved_target() == "android":
                 return
             if isinstance(d.get("display"), int):
-                self.display_id = d["display"]
+                meta_frame = self._app_frames_by_seq.get(d.get("seq", self.latest_app_seq))
+                if meta_frame is not None:
+                    self._record_display(meta_frame, d["display"])
+                elif "seq" not in d:
+                    self.display_id = d["display"]
             if self._realtime_active():
                 if self.live_on and self.latest_app_frame is not None:
                     await self._ensure_realtime_bridge().push_frame(
@@ -1334,6 +1352,8 @@ class SkydiveAppSession:
                     frame = self._app_frames_by_seq.pop(seq_num, None)
                     if frame is None and self.latest_app_seq == seq_num:
                         frame = self.latest_app_frame
+                if frame is not None and isinstance(d.get("display"), int):
+                    self._record_display(frame, d["display"])
                 fut.set_result(frame)
             return
 

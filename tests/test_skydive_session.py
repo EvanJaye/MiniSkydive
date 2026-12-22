@@ -369,3 +369,34 @@ def test_build_ink_stroke_generates_smooth_overlay_paths() -> None:
 
 
 
+
+
+def test_fresh_frame_switches_display_and_rejects_stale_click(tmp_path):
+    import asyncio
+    from skydive_agent.api.skydive_session import SkydiveAppSession
+
+    async def run():
+        cfg = AppConfig()
+        cfg.context.runs_dir = str(tmp_path)
+        rt = SkyDiveRuntime(cfg, llm=StubDualModeLLM(), asr=MockASR(""), history=HistoryStore(tmp_path, session_id="screens"))
+        session = SkydiveAppSession(None, rt)
+        jpeg = _make_jpeg()
+        await session.handle_binary(MEDIA_HEADER.pack(1, 0.1, 1) + jpeg)
+        old = session.latest_app_frame
+        meta = json.dumps({"type": "media.frame.meta", "data": {"seq": 1, "display": 3}})
+        await session.handle_json(meta)
+        assert session.display_id == 3
+        fut = asyncio.get_running_loop().create_future()
+        session._fresh_frame_futures["switch"] = fut
+        await session.handle_binary(MEDIA_HEADER.pack(1, 0.2, 2) + jpeg)
+        await session.handle_json(json.dumps({"type": "media.frame.result", "data": {
+            "request_id": "switch", "seq": 2, "display": 2, "ok": True,
+        }}))
+        assert fut.result() is session.latest_app_frame
+        await session.handle_json(meta)
+        assert session.display_id == 2
+        click = ActionCommand("click", {"x": 50, "y": 50}, "click 50 50")
+        result = await session._wire_executor.execute(click, old)
+        assert not result.ok and result.error == "display_changed"
+
+    asyncio.run(run())
