@@ -852,6 +852,7 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         didSet { if oldValue != playing { playbackChanged?(playing) } }
     }
     @Published private(set) var busy = false
+    private lazy var cloudOutput = CosyVoice.Output()
     private let synth = AVSpeechSynthesizer()
     private var current: AVSpeechUtterance?
     private var task: Task<Void, Never>?
@@ -886,7 +887,8 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         let space = workspace.isEmpty ? env["DASHSCOPE_WORKSPACE"] ?? "" : workspace
         task = Task {
             do {
-                try await channel.play(item.text, key: secret, workspace: space, isPrompt: item.completion != nil) {
+                try await channel.play(item.text, key: secret, workspace: space,
+                                       isPrompt: item.completion != nil, output: cloudOutput) {
                     self.playing = true
                 }
                 guard !Task.isCancelled else { return }

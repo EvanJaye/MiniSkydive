@@ -26,6 +26,56 @@ struct CosyVoiceTests {
         #expect(reply.flush() == packet)
     }
 
+    @Test func jitterRaisesTargetAndStableDeliveryLowersIt() {
+        let buffer = CosyVoice.PlaybackBuffer(sampleRate: 22050, isPrompt: false)
+        let packet = Data(repeating: 1, count: 4410)
+        _ = buffer.push(packet, now: 0)
+        _ = buffer.push(packet, now: 0.7)
+        #expect(buffer.targetMS > 400)
+        _ = buffer.push(packet, now: 4)
+        #expect(buffer.targetMS == 1200)
+        for i in 1...100 { _ = buffer.push(packet, now: 4 + Double(i) * 0.09) }
+        #expect(buffer.targetMS == 200)
+    }
+
+    @Test func repliesRememberJitterButPromptsHaveIndependentLimits() {
+        let output = CosyVoice.Output()
+        let reply = output.begin(isPrompt: false)
+        let packet = Data(repeating: 1, count: 4410)
+        _ = reply.push(packet, now: 0)
+        _ = reply.push(packet, now: 0.8)
+        output.finish(reply)
+        let prompt = output.begin(isPrompt: true)
+        #expect(prompt.targetMS == 100)
+        _ = prompt.push(packet, now: 0)
+        _ = prompt.push(packet, now: 1)
+        #expect(prompt.targetMS == 200)
+        output.finish(prompt)
+        let next = output.begin(isPrompt: false)
+        #expect(next.targetMS == reply.targetMS && next.targetMS > 400)
+        output.finish(next)
+    }
+
+    @Test func outputReusedAndStaleStopCannotCancelNextReply() {
+        let output = CosyVoice.Output()
+        let first = output.begin(isPrompt: false)
+        let engine = output.engine
+        let second = output.begin(isPrompt: true)
+        output.finish(first)
+        #expect(output.current === second)
+        #expect(output.engine === engine)
+        output.finish(second)
+        #expect(output.current == nil)
+    }
+
+    @Test func pcmConversionPreservesSignedSamples() async throws {
+        let pcm = try await CosyVoice.decode(Data([0, 128, 0, 0, 0, 64, 255, 127]))
+        let samples = try #require(pcm.floatChannelData?[0])
+        #expect(pcm.frameLength == 4)
+        #expect(samples[0] == -1 && samples[1] == 0 && samples[2] == 0.5)
+        #expect(samples[3] == Float(32767) / 32768)
+    }
+
     @Test func duplexHandshakeAndAudio() async throws {
         let voice = CosyVoice()
         var actions = [String]()

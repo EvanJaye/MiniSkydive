@@ -5,7 +5,7 @@ import Foundation
 public struct CosyVoice {
     public let model: String
     public let voice: String
-    private let sampleRate = 22050
+    nonisolated private static let sampleRate = 22050
 
     public init(model: String = "cosyvoice-v3-flash", voice: String = "longanyang") {
         self.model = model
@@ -15,16 +15,43 @@ public struct CosyVoice {
     // AVAudioPlayerNode stays "playing" even when its scheduled audio has run out.
     @MainActor
     final class PlaybackBuffer {
-        private let threshold: Int
+        private let bytesPerSecond: Int
+        let isPrompt: Bool
+        private let bounds: ClosedRange<Int>
+        private(set) var targetMS: Int
+        private var expectedNext: TimeInterval?
+        private var stableBytes = 0
         private var pending = Data()
         private var scheduled = 0
 
-        init(sampleRate: Int, isPrompt: Bool) {
-            // Mono PCM16. Keep the wake acknowledgement responsive.
-            threshold = sampleRate * MemoryLayout<Int16>.size * (isPrompt ? 100 : 400) / 1000
+        init(sampleRate: Int, isPrompt: Bool, initialMS: Int = 400) {
+            self.isPrompt = isPrompt
+            bytesPerSecond = sampleRate * MemoryLayout<Int16>.size
+            bounds = isPrompt ? 100...200 : 200...1200
+            targetMS = isPrompt ? 100 : initialMS
         }
 
-        func push(_ packet: Data) -> Data? {
+        func push(_ packet: Data, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Data? {
+            // Measure excess delay over the previous packet's audio duration.
+            if let expectedNext {
+                let lateMS = Int((now - expectedNext) * 1000)
+                if scheduled == 0 && pending.isEmpty {
+                    // The renderer drained before this packet arrived.
+                    targetMS = min(bounds.upperBound, targetMS + max(200, lateMS))
+                    stableBytes = 0
+                } else if lateMS > 50 {
+                    targetMS = min(bounds.upperBound, max(targetMS, lateMS + 200))
+                    stableBytes = 0
+                } else {
+                    stableBytes += packet.count
+                    if stableBytes >= bytesPerSecond {
+                        targetMS = max(bounds.lowerBound, targetMS - 100)
+                        stableBytes = 0
+                    }
+                }
+            }
+            expectedNext = now + Double(packet.count) / Double(bytesPerSecond)
+            let threshold = bytesPerSecond * targetMS / 1000
             pending.append(packet)
             guard scheduled > 0 || pending.count >= threshold else { return nil }
             return flush()
@@ -40,7 +67,59 @@ public struct CosyVoice {
         func rendered() { scheduled -= 1 }
     }
 
-    public func play(_ text: String, key: String, workspace: String, isPrompt: Bool, onPlayback: () -> Void = {}) async throws {
+    @MainActor
+    public final class Output {
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        let format = AVAudioFormat(standardFormatWithSampleRate: Double(CosyVoice.sampleRate), channels: 1)!
+        private(set) var current: PlaybackBuffer?
+        private var replyTargetMS = 400
+        private var idlePause: Task<Void, Never>?
+
+        public init() {
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+        }
+
+        func begin(isPrompt: Bool) -> PlaybackBuffer {
+            idlePause?.cancel()
+            if current != nil { player.stop() }
+            let next = PlaybackBuffer(sampleRate: CosyVoice.sampleRate, isPrompt: isPrompt, initialMS: replyTargetMS)
+            current = next
+            return next
+        }
+
+        func finish(_ playback: PlaybackBuffer) {
+            guard current === playback else { return }
+            player.stop()
+            current = nil
+            if !playback.isPrompt { replyTargetMS = playback.targetMS }
+            idlePause = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled, let self, self.current == nil else { return }
+                self.engine.pause()
+            }
+        }
+    }
+
+    nonisolated static func decode(_ data: Data) async throws -> sending AVAudioPCMBuffer {
+        try Task.checkCancellation()
+        let count = data.count / 2
+        let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1)!
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+              let samples = buffer.floatChannelData?[0] else { throw URLError(.cannotDecodeContentData) }
+        buffer.frameLength = buffer.frameCapacity
+        data.withUnsafeBytes { bytes in
+            for i in 0..<count {
+                samples[i] = Float(bytes.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)) / 32768
+            }
+        }
+        return buffer
+    }
+
+    public func play(_ text: String, key: String, workspace: String, isPrompt: Bool,
+                     output: Output? = nil, onPlayback: () -> Void = {}) async throws {
+        try Task.checkCancellation()
         var request = URLRequest(url: URL(string: "wss://dashscope.aliyuncs.com/api-ws/v1/inference")!)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         if !workspace.isEmpty {
@@ -53,29 +132,19 @@ public struct CosyVoice {
             try await Task.sleep(for: .seconds(isPrompt ? 5 : 60))
             socket.cancel()
         }
-        let engine = AVAudioEngine()
-        let player = AVAudioPlayerNode()
-        let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1)!
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: format)
+        let output = output ?? Output()
+        let playback = output.begin(isPrompt: isPrompt)
+        let engine = output.engine
+        let player = output.player
         defer {
             timeout.cancel()
             socket.cancel()
-            player.stop()
-            engine.stop()
+            output.finish(playback)
         }
-        let playback = PlaybackBuffer(sampleRate: sampleRate, isPrompt: isPrompt)
-        func schedule(_ data: Data) throws {
+        func schedule(_ data: Data) async throws {
+            let buffer = try await Self.decode(data)
             try Task.checkCancellation()
-            let count = data.count / 2
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
-                  let samples = buffer.floatChannelData?[0] else { throw URLError(.cannotDecodeContentData) }
-            buffer.frameLength = buffer.frameCapacity
-            data.withUnsafeBytes { bytes in
-                for i in 0..<count {
-                    samples[i] = Float(bytes.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)) / 32768
-                }
-            }
+            guard output.current === playback else { throw CancellationError() }
             if !engine.isRunning { try engine.start() }
             player.scheduleBuffer(buffer, completionCallbackType: .dataRendered) { _ in
                 Task { @MainActor in playback.rendered() }
@@ -89,16 +158,17 @@ public struct CosyVoice {
         try await withTaskCancellationHandler {
             try await exchange(text, send: { try await socket.send(.string($0)) },
                                receive: { try await socket.receive() }) { data in
-                if let ready = playback.push(data) { try schedule(ready) }
+                if let ready = playback.push(data) { try await schedule(ready) }
             }
         } onCancel: {
             socket.cancel()
         }
         timeout.cancel()
         try Task.checkCancellation()
-        if let tail = playback.flush() { try schedule(tail) }
+        if let tail = playback.flush() { try await schedule(tail) }
+        guard output.current === playback else { throw CancellationError() }
         // A silent final frame fences all queued samples before wake.ready.
-        let end = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1)!
+        let end = AVAudioPCMBuffer(pcmFormat: output.format, frameCapacity: 1)!
         end.frameLength = 1
         end.floatChannelData![0][0] = 0
         let (finished, signal) = AsyncStream<Void>.makeStream()
@@ -108,7 +178,7 @@ public struct CosyVoice {
 
     func exchange(_ text: String, send: (String) async throws -> Void,
                   receive: () async throws -> URLSessionWebSocketTask.Message,
-                  audio: (Data) throws -> Void) async throws {
+                  audio: (Data) async throws -> Void) async throws {
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         func submit(_ action: String, _ payload: [String: Any]) async throws {
             let header = ["action": action, "task_id": id, "streaming": "duplex"]
@@ -117,7 +187,7 @@ public struct CosyVoice {
         }
         let parameters: [String: Any] = [
             "text_type": "PlainText", "voice": voice, "format": "pcm",
-            "sample_rate": sampleRate, "volume": 50, "rate": 1, "pitch": 1
+            "sample_rate": Self.sampleRate, "volume": 50, "rate": 1, "pitch": 1
         ]
         try await submit("run-task", [
             "task_group": "audio", "task": "tts", "function": "SpeechSynthesizer",
@@ -131,7 +201,7 @@ public struct CosyVoice {
             case .data(let data):
                 guard started, data.count.isMultiple(of: 2) else { throw URLError(.cannotDecodeContentData) }
                 if !data.isEmpty {
-                    try audio(data)
+                    try await audio(data)
                     received = true
                 }
             case .string(let json):
