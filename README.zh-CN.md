@@ -128,7 +128,7 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 
 Live 下开口说话、Wake 下再次唤醒、发送文字或停止任务均可打断朗读。系统回声消除不可用时，播放期间及结束后 250 毫秒内会屏蔽麦克风输入，此时可通过发送文字或停止任务打断。
 
-在 **设置 → API 与模型** 中，语音识别选择「本地」后可切换 SenseVoice-Small 和 Qwen3-ASR 0.6B INT8。语音合成可选 Kokoro-82M（Xiaoxiao）或 Qwen3-TTS 0.6B（Vivian，需 Apple Silicon），可先试听再保存。请使用本机后端，首次加载会从 Hugging Face 下载模型到 `~/.cache/miniskydive`，缓存后可离线使用。本地语音合成通过 WebSocket 边接收文本边播放音频。Qwen3-TTS 增量生成音频，Kokoro 按短句合成。播放前合成失败时回退到系统语音。打断后立即停止播放并丢弃后续内容，Kokoro 正在计算的短句会在后台完成。
+在 **设置 → API 与模型** 中，语音识别选择「本地」后可切换 SenseVoice-Small 和 Qwen3-ASR 0.6B INT8。语音合成可选 Kokoro-82M（默认 Xiaoxiao）或 Qwen3-TTS 0.6B（默认 Vivian，需 Apple Silicon）。各模型分别保存音色、音调和语速，可先试听再保存。Kokoro 列表前八项为中文音色。音调和语速在播放时独立调整，范围均为 0.5–2 倍。当前两个模型均不支持自然语言语气提示词。请使用本机后端，首次加载会从 Hugging Face 下载模型到 `~/.cache/miniskydive`，缓存后可离线使用。本地语音合成通过 WebSocket 边接收文本边播放音频。Qwen3-TTS 增量生成音频，Kokoro 按短句合成。播放前合成失败时回退到系统语音。打断后立即停止播放并丢弃后续内容，Kokoro 正在计算的短句会在后台完成。
 
 在 **Settings → API & Model → Speech Synthesis** 可选择 **Aliyun CosyVoice**。填写北京节点的百炼 API Key 和可选的业务空间 ID，点击「Preview」试听，再点击「Save & Apply」保存。默认模型为 `cosyvoice-v3-flash`，音色为 `longanyang`。切换模型时请一并填写匹配的音色 ID。密钥保存在应用本地凭据文件中，留空时依次读取应用进程的 `COSYVOICE_API_KEY` 和 `DASHSCOPE_API_KEY`。
 

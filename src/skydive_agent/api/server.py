@@ -194,7 +194,13 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
             return
         await ws.accept()
         model = ws.query_params.get("model")
-        if model not in ("kokoro", "qwen3-tts"):
+        if model == "kokoro":
+            voice = ws.query_params.get("voice", "47")
+            valid = voice in {str(i) for i in range(54)}
+        else:
+            voice = ws.query_params.get("voice", "Vivian")
+            valid = model == "qwen3-tts" and voice in local_models.QWEN_VOICES
+        if not valid:
             await ws.close(code=1008)
             return
         segments: asyncio.Queue[str | None] = asyncio.Queue()
@@ -232,7 +238,7 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
                 async with speech_lock:
                     # A cancelled download must not start inference after the model loads.
                     engine = await loop.run_in_executor(speech_worker, local_models.load_tts, model)
-                    chunks = local_models.speech_pcm(engine, model, text.strip())
+                    chunks = local_models.speech_pcm(engine, model, text.strip(), voice)
                     try:
                         while (pcm := await loop.run_in_executor(speech_worker, next, chunks, None)) is not None:
                             await ws.send_bytes(pcm)

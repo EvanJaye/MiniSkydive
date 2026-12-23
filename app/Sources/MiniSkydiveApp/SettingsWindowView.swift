@@ -417,6 +417,19 @@ private struct SpeechSettings: View {
     @ObservedObject var speech: WakeSpeech
     @Environment(\.appLocalizer) private var l10n
 
+    // Speaker IDs follow the voices.bin order in the pinned Kokoro snapshot.
+    private static let kokoroVoices = [
+        "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole",
+        "af_nova", "af_river", "af_sarah", "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir",
+        "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa", "bf_alice", "bf_emma",
+        "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis", "ef_dora",
+        "em_alex", "ff_siwis", "hf_alpha", "hf_beta", "hm_omega", "hm_psi", "if_sara", "im_nicola",
+        "jf_alpha", "jf_gongitsune", "jf_nezumi", "jf_tebukuro", "jm_kumo", "pf_dora", "pm_alex",
+        "pm_santa", "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi", "zm_yunjian", "zm_yunxi",
+        "zm_yunxia", "zm_yunyang", "em_santa"
+    ]
+    private static let qwenVoices = ["Vivian", "Serena", "Uncle_Fu", "Ryan", "Aiden", "Ono_Anna", "Sohee", "Eric", "Dylan"]
+
     private func speechSlider(_ title: String, value: Binding<Double>) -> some View {
         HStack {
             Slider(value: value, in: 0.5...2, step: 0.05) {
@@ -480,7 +493,24 @@ private struct SpeechSettings: View {
                 Text(l10n.text("On-device speech synthesis — works offline with no API key required."))
                     .font(.callout).foregroundStyle(.secondary)
             } else {
-                LabeledContent(l10n.text("Voice"), value: speech.engine == "kokoro" ? "Xiaoxiao" : "Vivian")
+                let settings = speech.engine == "kokoro" ? $speech.kokoro : $speech.qwen
+                Picker(l10n.text("Voice"), selection: settings.voice) {
+                    if speech.engine == "kokoro" {
+                        ForEach(45...52, id: \.self) { i in
+                            Text(Self.kokoroVoices[i]).tag(String(i))
+                        }
+                        Divider()
+                        ForEach(Array(0...44) + [53], id: \.self) { i in
+                            Text(Self.kokoroVoices[i]).tag(String(i))
+                        }
+                    } else {
+                        ForEach(Self.qwenVoices, id: \.self) { name in
+                            Text(name.replacingOccurrences(of: "_", with: " ")).tag(name)
+                        }
+                    }
+                }
+                speechSlider(l10n.text("Pitch"), value: settings.pitch)
+                speechSlider(l10n.text("Speech rate"), value: settings.rate)
                 Text(l10n.text("Downloads on first use. Works offline once cached."))
                     .font(.callout).foregroundStyle(.secondary)
                 if let error = speech.error {

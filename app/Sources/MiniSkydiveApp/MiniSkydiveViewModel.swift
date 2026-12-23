@@ -889,6 +889,22 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     }
     @Published var model = UserDefaults.standard.string(forKey: "ms.cosy.model") ?? CosyVoice().model
     @Published var voice = UserDefaults.standard.string(forKey: "ms.cosy.voice") ?? CosyVoice().voice
+    struct LocalSettings: Codable {
+        var voice: String
+        var pitch = 1.0
+        var rate = 1.0
+
+        static func saved(_ engine: String) -> Self {
+            if let data = UserDefaults.standard.data(forKey: "ms.speech." + engine),
+               let settings = try? JSONDecoder().decode(Self.self, from: data) {
+                return settings
+            }
+            return Self(voice: engine == "kokoro" ? "47" : "Vivian")
+        }
+    }
+
+    @Published var kokoro = LocalSettings.saved("kokoro")
+    @Published var qwen = LocalSettings.saved("qwen3-tts")
     @Published var localVoice = UserDefaults.standard.string(forKey: "ms.speech.localVoice") ?? ""
     @Published var pitch = UserDefaults.standard.object(forKey: "ms.speech.pitch") as? Double ?? 1.0
     @Published var rate = UserDefaults.standard.object(forKey: "ms.speech.rate") as? Double ?? 1.0
@@ -901,6 +917,8 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
 
     func applySettings() {
         let defaults = UserDefaults.standard
+        defaults.set(try? JSONEncoder().encode(kokoro), forKey: "ms.speech.kokoro")
+        defaults.set(try? JSONEncoder().encode(qwen), forKey: "ms.speech.qwen3-tts")
         defaults.set(localVoice, forKey: "ms.speech.localVoice")
         defaults.set(pitch, forKey: "ms.speech.pitch")
         defaults.set(rate, forKey: "ms.speech.rate")
@@ -956,6 +974,8 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         let rate = preview ? self.rate : defaults.object(forKey: "ms.speech.rate") as? Double ?? 1.0
         let localVoice = preview ? self.localVoice : defaults.string(forKey: "ms.speech.localVoice") ?? ""
         if engine == "kokoro" || engine == "qwen3-tts" {
+            let settings = preview ? (engine == "kokoro" ? kokoro : qwen) : LocalSettings.saved(engine)
+            let channel = CosyVoice(voice: settings.voice, pitch: settings.pitch, rate: settings.rate)
             activeOutput = localOutput
             let chunks = stream ?? AsyncStream { continuation in
                 continuation.yield(item.text)
@@ -964,7 +984,7 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
             task = Task {
                 do {
                     guard let url = backendURL?() else { throw URLError(.cannotConnectToHost) }
-                    try await CosyVoice().playLocal(chunks, base: url, model: engine,
+                    try await channel.playLocal(chunks, base: url, model: engine,
                                                    isPrompt: item.completion != nil, output: localOutput) {
                         self.playing = true
                     }

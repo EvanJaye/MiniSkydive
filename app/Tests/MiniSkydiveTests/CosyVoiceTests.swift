@@ -4,6 +4,21 @@ import Testing
 
 @MainActor
 struct CosyVoiceTests {
+    @Test func localPitchAndRateAreIndependentAndResetBetweenReplies() throws {
+        let output = CosyVoice.Output(sampleRate: 24000)
+        let effect = try #require(output.timePitch)
+        let first = output.begin(isPrompt: false, pitch: 0.5, rate: 1.5)
+        #expect(effect.pitch == -1200 && effect.rate == 1.5 && !effect.bypass)
+        let packet = Data(repeating: 0, count: 7680)
+        #expect(first.push(packet) == nil) // 160 ms at 1.5× is below the 120 ms target.
+        #expect(first.push(packet)?.count == 15360)
+        output.stop()
+        _ = output.begin(isPrompt: false)
+        #expect(effect.bypass && effect.pitch == 0 && effect.rate == 1)
+        output.stop()
+        #expect(CosyVoice.Output().timePitch == nil)
+    }
+
     @Test func localAudioUsesNativeRateAndStopsWithoutDraining() async throws {
         let output = CosyVoice.Output(sampleRate: 24000)
         let first = output.begin(isPrompt: false)

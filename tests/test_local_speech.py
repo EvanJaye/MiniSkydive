@@ -77,7 +77,7 @@ def test_cancel_during_generation_drops_late_audio(client, monkeypatch):
     started, release, closed = Event(), Event(), Event()
     seen = []
 
-    def stream(engine, model, text):
+    def stream(engine, model, text, voice):
         seen.append(text)
         try:
             yield b"\x01\x00"
@@ -100,3 +100,30 @@ def test_cancel_during_generation_drops_late_audio(client, monkeypatch):
         assert ws.receive()["type"] == "websocket.close"
         assert closed.wait(2)
         assert seen == ["第一句。"]
+
+
+@pytest.mark.parametrize(("model", "voice", "expected"), [
+    ("kokoro", "50", {"sid": 50}),
+    ("qwen3-tts", "Serena", {"voice": "Serena", "stream": True, "streaming_interval": 0.16}),
+])
+def test_selected_voice(client, monkeypatch, model, voice, expected):
+    calls = []
+
+    def generate(text, **kwargs):
+        calls.append(kwargs)
+        part = SimpleNamespace(samples=[0.5], audio=[0.5], sample_rate=24000)
+        return part if model == "kokoro" else [part]
+
+    monkeypatch.setattr(local_models, "load_tts", lambda _: SimpleNamespace(generate=generate))
+    with client.websocket_connect(f"/v1/local-speech?model={model}&voice={voice}") as ws:
+        ws.send_json({"type": "finish", "text": "你好。再见。"})
+        assert ws.receive_bytes() and ws.receive_bytes()
+        assert ws.receive_json() == {"type": "done"}
+    assert calls == [expected, expected]
+
+
+@pytest.mark.parametrize("model", ["kokoro", "qwen3-tts"])
+def test_invalid_voice(client, model):
+    with client.websocket_connect(f"/v1/local-speech?model={model}&voice=99") as ws:
+        ws.send_json({"type": "finish", "text": "你好"})
+        assert ws.receive().get("code") == 1008

@@ -28,9 +28,9 @@ public struct CosyVoice {
         private var pending = Data()
         private var scheduled = 0
 
-        init(sampleRate: Int, isPrompt: Bool, initialMS: Int = 400) {
+        init(sampleRate: Int, isPrompt: Bool, initialMS: Int = 400, rate: Double = 1) {
             self.isPrompt = isPrompt
-            bytesPerSecond = sampleRate * MemoryLayout<Int16>.size
+            bytesPerSecond = Int(Double(sampleRate * MemoryLayout<Int16>.size) * rate)
             bounds = isPrompt ? 100...200 : 200...1200
             targetMS = isPrompt ? 100 : initialMS
         }
@@ -75,6 +75,7 @@ public struct CosyVoice {
     public final class Output {
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
+        let timePitch: AVAudioUnitTimePitch?
         let format: AVAudioFormat
         private(set) var current: PlaybackBuffer?
         private var replyTargetMS = 400
@@ -82,15 +83,30 @@ public struct CosyVoice {
 
         public init(sampleRate: Int = 22050) {
             format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1)!
-            if sampleRate == 24000 { replyTargetMS = 120 }
+            timePitch = sampleRate == 24000 ? AVAudioUnitTimePitch() : nil
             engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: format)
+            if let timePitch {
+                replyTargetMS = 120
+                timePitch.bypass = true
+                engine.attach(timePitch)
+                engine.connect(player, to: timePitch, format: format)
+                engine.connect(timePitch, to: engine.mainMixerNode, format: format)
+            } else {
+                engine.connect(player, to: engine.mainMixerNode, format: format)
+            }
         }
 
-        func begin(isPrompt: Bool) -> PlaybackBuffer {
+        func begin(isPrompt: Bool, pitch: Double = 1, rate: Double = 1) -> PlaybackBuffer {
             idlePause?.cancel()
             if current != nil { player.stop() }
-            let next = PlaybackBuffer(sampleRate: Int(format.sampleRate), isPrompt: isPrompt, initialMS: replyTargetMS)
+            // Cloud speech already has pitch and speed applied by the provider.
+            if let timePitch {
+                timePitch.pitch = Float(1200 * log2(pitch))
+                timePitch.rate = Float(rate)
+                timePitch.bypass = pitch == 1 && rate == 1
+            }
+            let next = PlaybackBuffer(sampleRate: Int(format.sampleRate), isPrompt: isPrompt,
+                                      initialMS: replyTargetMS, rate: timePitch == nil ? 1 : rate)
             current = next
             return next
         }
@@ -102,6 +118,7 @@ public struct CosyVoice {
         func finish(_ playback: PlaybackBuffer) {
             guard current === playback else { return }
             player.stop()
+            timePitch?.reset()
             current = nil
             if !playback.isPrompt { replyTargetMS = playback.targetMS }
             idlePause = Task { [weak self] in
@@ -150,7 +167,7 @@ public struct CosyVoice {
         }
         url.scheme = base.scheme == "https" ? "wss" : "ws"
         url.path = "/v1/local-speech"
-        url.queryItems = [URLQueryItem(name: "model", value: model)]
+        url.queryItems = [URLQueryItem(name: "model", value: model), URLQueryItem(name: "voice", value: voice)]
         guard let endpoint = url.url else { throw URLError(.badURL) }
         let socket = URLSession.shared.webSocketTask(with: endpoint)
         try await stream(socket, output: output, isPrompt: isPrompt, timeoutSeconds: 900,
@@ -192,7 +209,7 @@ public struct CosyVoice {
             try await Task.sleep(for: .seconds(isPrompt ? 5 : timeoutSeconds))
             socket.cancel()
         }
-        let playback = output.begin(isPrompt: isPrompt)
+        let playback = output.begin(isPrompt: isPrompt, pitch: pitch, rate: rate)
         let engine = output.engine
         let player = output.player
         defer {

@@ -72,14 +72,17 @@ def speech_segments(text: str, final: bool = False) -> Iterator[str]:
         yield text[start:]
 
 
-def speech_pcm(engine: Any, model: str, text: str) -> Iterator[bytes]:
+QWEN_VOICES = ("Vivian", "Serena", "Uncle_Fu", "Ryan", "Aiden", "Ono_Anna", "Sohee", "Eric", "Dylan")
+
+
+def speech_pcm(engine: Any, model: str, text: str, voice: str) -> Iterator[bytes]:
     """Mono PCM16 at 24 kHz. Each next() is a cancellation boundary."""
     import numpy as np
 
     if model == "kokoro":
-        chunks = (engine.generate(text, sid=47),)
+        chunks = (engine.generate(text, sid=int(voice)),)
     else:
-        chunks = engine.generate(text=text, voice="Vivian", stream=True, streaming_interval=0.16)
+        chunks = engine.generate(text=text, voice=voice, stream=True, streaming_interval=0.16)
     for chunk in chunks:
         if chunk.sample_rate != 24000:
             raise ValueError("Expected 24 kHz speech")
