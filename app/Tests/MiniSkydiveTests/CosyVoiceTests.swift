@@ -4,6 +4,28 @@ import Testing
 
 @MainActor
 struct CosyVoiceTests {
+    @Test func buffersByAudioDurationAndRecoversAfterStarvation() {
+        let buffer = CosyVoice.PlaybackBuffer(sampleRate: 22050, isPrompt: false)
+        let packet = Data(repeating: 1, count: 4410) // 100 ms of mono PCM16
+        for _ in 0..<3 { #expect(buffer.push(packet) == nil) }
+        #expect(buffer.push(packet)?.count == 4 * packet.count)
+        #expect(buffer.push(packet) == packet)
+        buffer.rendered()
+        buffer.rendered()
+        #expect(buffer.push(packet) == nil)
+        #expect(buffer.flush() == packet)
+        #expect(buffer.flush() == nil)
+    }
+
+    @Test func shortPromptAndShortReplyDoNotWaitForMorePackets() {
+        let packet = Data(repeating: 2, count: 4410)
+        let prompt = CosyVoice.PlaybackBuffer(sampleRate: 22050, isPrompt: true)
+        #expect(prompt.push(packet) == packet)
+        let reply = CosyVoice.PlaybackBuffer(sampleRate: 22050, isPrompt: false)
+        #expect(reply.push(packet) == nil)
+        #expect(reply.flush() == packet)
+    }
+
     @Test func duplexHandshakeAndAudio() async throws {
         let voice = CosyVoice()
         var actions = [String]()

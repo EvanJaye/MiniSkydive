@@ -12,6 +12,34 @@ public struct CosyVoice {
         self.voice = voice
     }
 
+    // AVAudioPlayerNode stays "playing" even when its scheduled audio has run out.
+    @MainActor
+    final class PlaybackBuffer {
+        private let threshold: Int
+        private var pending = Data()
+        private var scheduled = 0
+
+        init(sampleRate: Int, isPrompt: Bool) {
+            // Mono PCM16. Keep the wake acknowledgement responsive.
+            threshold = sampleRate * MemoryLayout<Int16>.size * (isPrompt ? 100 : 400) / 1000
+        }
+
+        func push(_ packet: Data) -> Data? {
+            pending.append(packet)
+            guard scheduled > 0 || pending.count >= threshold else { return nil }
+            return flush()
+        }
+
+        func flush() -> Data? {
+            guard !pending.isEmpty else { return nil }
+            scheduled += 1
+            defer { pending = Data() }
+            return pending
+        }
+
+        func rendered() { scheduled -= 1 }
+    }
+
     public func play(_ text: String, key: String, workspace: String, isPrompt: Bool, onPlayback: () -> Void = {}) async throws {
         var request = URLRequest(url: URL(string: "wss://dashscope.aliyuncs.com/api-ws/v1/inference")!)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -36,30 +64,39 @@ public struct CosyVoice {
             player.stop()
             engine.stop()
         }
+        let playback = PlaybackBuffer(sampleRate: sampleRate, isPrompt: isPrompt)
+        func schedule(_ data: Data) throws {
+            try Task.checkCancellation()
+            let count = data.count / 2
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+                  let samples = buffer.floatChannelData?[0] else { throw URLError(.cannotDecodeContentData) }
+            buffer.frameLength = buffer.frameCapacity
+            data.withUnsafeBytes { bytes in
+                for i in 0..<count {
+                    samples[i] = Float(bytes.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)) / 32768
+                }
+            }
+            if !engine.isRunning { try engine.start() }
+            player.scheduleBuffer(buffer, completionCallbackType: .dataRendered) { _ in
+                Task { @MainActor in playback.rendered() }
+            }
+            if !player.isPlaying {
+                onPlayback()
+                player.play()
+            }
+        }
+
         try await withTaskCancellationHandler {
             try await exchange(text, send: { try await socket.send(.string($0)) },
                                receive: { try await socket.receive() }) { data in
-                try Task.checkCancellation()
-                let count = data.count / 2
-                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
-                      let samples = buffer.floatChannelData?[0] else { throw URLError(.cannotDecodeContentData) }
-                buffer.frameLength = buffer.frameCapacity
-                data.withUnsafeBytes { bytes in
-                    for i in 0..<count {
-                        samples[i] = Float(bytes.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)) / 32768
-                    }
-                }
-                if !engine.isRunning { try engine.start() }
-                player.scheduleBuffer(buffer)
-                if !player.isPlaying {
-                    onPlayback()
-                    player.play()
-                }
+                if let ready = playback.push(data) { try schedule(ready) }
             }
         } onCancel: {
             socket.cancel()
         }
         timeout.cancel()
+        try Task.checkCancellation()
+        if let tail = playback.flush() { try schedule(tail) }
         // A silent final frame fences all queued samples before wake.ready.
         let end = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1)!
         end.frameLength = 1
