@@ -4,14 +4,22 @@ import SwiftUI
 
 struct SettingsWindowView: View {
     @ObservedObject var vm: MiniSkydiveViewModel
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
 
     enum SectionTab: String, CaseIterable, Identifiable {
-        case api = "API & Model"
-        case general = "General"
-        case permissions = "Permissions"
-        case shortcuts = "Shortcuts"
+        case api, general, permissions, shortcuts
 
         var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .api: return "API & Model"
+            case .general: return "General"
+            case .permissions: return "Permissions"
+            case .shortcuts: return "Shortcuts"
+            }
+        }
+
         var icon: (String, Color) {
             switch self {
             case .api: return ("key.horizontal.fill", MSDesign.sky)
@@ -24,11 +32,23 @@ struct SettingsWindowView: View {
 
     @State private var selectedTab: SectionTab? = .api
 
+    private var localizer: AppLocalizer {
+        AppLocalizer(language: AppLanguage.resolved(AppLanguage(rawValue: appLanguageRaw) ?? .system))
+    }
+
+    private var languageSelection: Binding<AppLanguage> {
+        Binding(
+            get: { AppLanguage(rawValue: appLanguageRaw) ?? .system },
+            set: { appLanguageRaw = $0.rawValue }
+        )
+    }
+
     var body: some View {
+        let l10n = localizer
         NavigationSplitView {
             List(SectionTab.allCases, selection: $selectedTab) { tab in
                 Label {
-                    Text(tab.rawValue).font(.system(size: 13))
+                    Text(l10n.text(tab.title)).font(.system(size: 13))
                 } icon: {
                     Image(systemName: tab.icon.0)
                         .font(.system(size: 10, weight: .semibold))
@@ -53,6 +73,8 @@ struct SettingsWindowView: View {
         }
         .tint(MSDesign.indigo)
         .frame(width: 680, height: 500)
+        .environment(\.appLocalizer, l10n)
+        .background(WindowTitleSetter(title: l10n.text("MiniSkydive Settings")))
         .onAppear {
             vm.refreshPermissions()
             Task { await vm.syncConfigFromBackend() }
@@ -60,56 +82,57 @@ struct SettingsWindowView: View {
     }
 
     private var apiTab: some View {
-        Form {
-            Section("Vision Reasoning LLM & Realtime API") {
+        let l10n = localizer
+        return Form {
+            Section(l10n.text("Vision Reasoning LLM & Realtime API")) {
                 let isHTTP = ["deepseek", "dashscope", "openai", "qwen4"].contains(vm.llmDialect)
-                Picker("Protocol", selection: $vm.llmDialect) {
+                Picker(l10n.text("Protocol"), selection: $vm.llmDialect) {
                     Text("HTTP VLM").tag("deepseek")
                     Text("DashScope").tag("dashscope")
                     Text("OpenAI Realtime").tag("openai_realtime")
                     Text("Gemini Live").tag("gemini_live")
                 }
                 .pickerStyle(.segmented)
-                TextField(isHTTP ? "API Base URL" : "Realtime WebSocket URL (optional)", text: $vm.llmBaseURL)
+                TextField(isHTTP ? l10n.text("API Base URL") : l10n.text("Realtime WebSocket URL (optional)"), text: $vm.llmBaseURL)
                     .font(.system(.body, design: .monospaced))
-                TextField(isHTTP ? "Vision Model" : "Realtime Model ID", text: $vm.llmModel)
+                TextField(isHTTP ? l10n.text("Vision Model") : l10n.text("Realtime Model ID"), text: $vm.llmModel)
                     .font(.system(.body, design: .monospaced))
                 HStack {
                     SecureField(
-                        vm.hasSavedLLMToken ? "Saved (enter to replace)" : "API Key (sk-...)",
+                        vm.hasSavedLLMToken ? l10n.text("Saved (enter to replace)") : l10n.text("API Key (sk-...)"),
                         text: $vm.llmTokenInput
                     )
                     .font(.system(.body, design: .monospaced))
                     if vm.hasSavedLLMToken {
-                        Button("Clear") { vm.applyConfig(clearLLMToken: true) }
+                        Button(l10n.text("Clear")) { vm.applyConfig(clearLLMToken: true) }
                     }
                 }
             }
 
-            Section("Speech Recognition") {
-                Picker("Engine", selection: $vm.asrMode) {
-                    Text("Local").tag("local")
-                    Text("Custom API").tag("http")
+            Section(l10n.text("Speech Recognition")) {
+                Picker(l10n.text("Engine"), selection: $vm.asrMode) {
+                    Text(l10n.text("Local")).tag("local")
+                    Text(l10n.text("Custom API")).tag("http")
                 }
                 .pickerStyle(.segmented)
 
                 if vm.asrMode == "local" {
-                    Text("On-device speech recognition — works offline with no API key required.")
+                    Text(l10n.text("On-device speech recognition — works offline with no API key required."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
-                    TextField("ASR Endpoint", text: $vm.asrEndpoint)
+                    TextField(l10n.text("ASR Endpoint"), text: $vm.asrEndpoint)
                         .font(.system(.body, design: .monospaced))
-                    TextField("ASR Model", text: $vm.asrModel)
+                    TextField(l10n.text("ASR Model"), text: $vm.asrModel)
                         .font(.system(.body, design: .monospaced))
                     HStack {
                         SecureField(
-                            vm.hasSavedASRToken ? "Saved (enter to replace)" : "API Key",
+                            vm.hasSavedASRToken ? l10n.text("Saved (enter to replace)") : l10n.text("API Key"),
                             text: $vm.asrTokenInput
                         )
                         .font(.system(.body, design: .monospaced))
                         if vm.hasSavedASRToken {
-                            Button("Clear") { vm.applyConfig(clearASRToken: true) }
+                            Button(l10n.text("Clear")) { vm.applyConfig(clearASRToken: true) }
                         }
                     }
                 }
@@ -120,11 +143,11 @@ struct SettingsWindowView: View {
             Section {
                 HStack {
                     if let banner = vm.configBanner {
-                        Text(banner)
+                        Text(l10n.configBanner(banner))
                             .foregroundStyle(banner.hasPrefix("Saved") ? .green : .red)
                     }
                     Spacer()
-                    Button(vm.isSavingConfig ? "Applying…" : "Save & Apply") {
+                    Button(vm.isSavingConfig ? l10n.text("Applying…") : l10n.text("Save & Apply")) {
                         vm.speech.applySettings()
                         vm.applyConfig()
                     }
@@ -136,109 +159,123 @@ struct SettingsWindowView: View {
     }
 
     private var generalTab: some View {
-        Form {
-            Section("Voice interaction") {
-                Picker("Voice mode", selection: $vm.wakeMode) {
-                    Text("Live").tag(false)
-                    Text("Wake").tag(true)
+        let l10n = localizer
+        return Form {
+            Section(l10n.text("Language")) {
+                Picker(l10n.text("Interface language"), selection: languageSelection) {
+                    Text(l10n.text("System")).tag(AppLanguage.system)
+                    Text("简体中文").tag(AppLanguage.simplifiedChinese)
+                    Text("English").tag(AppLanguage.english)
+                }
+                .pickerStyle(.segmented)
+                Text(l10n.text("Changes take effect immediately."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(l10n.text("Voice interaction")) {
+                Picker(l10n.text("Voice mode"), selection: $vm.wakeMode) {
+                    Text(l10n.text("Live")).tag(false)
+                    Text(l10n.text("Wake")).tag(true)
                 }
                 .pickerStyle(.segmented)
                 if vm.wakeMode {
                     HStack {
-                        TextField("唤醒词", text: $vm.wakeWordDraft, prompt: Text("2～12 个汉字"))
+                        TextField(l10n.text("Wake word"), text: $vm.wakeWordDraft, prompt: Text(l10n.text("2–12 Chinese characters")))
                             .onSubmit { vm.saveWakeWord() }
                             .onChange(of: vm.wakeWordDraft) { _, _ in vm.wakeWordError = nil }
-                        Button("恢复默认") { vm.wakeWordDraft = SkydiveSessionClient.defaultWakeWord }
+                        Button(l10n.text("Restore Default")) { vm.wakeWordDraft = SkydiveSessionClient.defaultWakeWord }
                             .disabled(vm.wakeWordDraft == SkydiveSessionClient.defaultWakeWord)
-                        Button(vm.savingWakeWord ? "保存中…" : "保存") { vm.saveWakeWord() }
+                        Button(vm.savingWakeWord ? l10n.text("Saving…") : l10n.text("Save")) { vm.saveWakeWord() }
                             .disabled(vm.wakeWordDraft == vm.wakeWord || vm.connection != .connected)
                     }
                     .disabled(vm.savingWakeWord)
                     if let error = vm.wakeWordError {
-                        Text(error).font(.caption).foregroundStyle(.red)
+                        Text(l10n.serverMessage(error)).font(.caption).foregroundStyle(.red)
                     } else if vm.connection != .connected {
-                        Text("连接后端后可保存唤醒词。").font(.caption).foregroundStyle(.secondary)
+                        Text(l10n.text("Connect to the backend to save the wake word.")).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("当前唤醒词「\(vm.wakeWord)」。使用 HTTP VLM，听到「我在」后说出指令。再次唤醒可说「停止」或「继续」。")
+                    Text(l10n.format("Current wake word: “%@”. With HTTP VLM, say your command after hearing “我在” (I'm here). When woken again you can say “停止” (stop) or “继续” (continue).", vm.wakeWord))
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text("Listen continuously for voice commands and screen changes.")
+                    Text(l10n.text("Listen continuously for voice commands and screen changes."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("Runtime Connection") {
-                TextField("Backend WebSocket URL", text: $vm.brainWSURL)
+            Section(l10n.text("Runtime Connection")) {
+                TextField(l10n.text("Backend WebSocket URL"), text: $vm.brainWSURL)
                     .font(.system(.body, design: .monospaced))
                 HStack {
-                    Text("Status: \(vm.connection.rawValue.capitalized)")
+                    Text(l10n.format("Status: %@", l10n.connectionStatus(vm.connection)))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Reconnect") { vm.bootAndConnect() }
+                    Button(l10n.text("Reconnect")) { vm.bootAndConnect() }
                 }
             }
 
-            Section("Control Target (Desktop & Phone)") {
-                Picker("Target Device", selection: Binding(
+            Section(l10n.text("Control Target (Desktop & Phone)")) {
+                Picker(l10n.text("Target Device"), selection: Binding(
                     get: { vm.deviceTarget },
                     set: { vm.applyDeviceTarget(target: $0) }
                 )) {
-                    Text("macOS Desktop").tag("auto")
-                    Text("Android Phone (ADB)").tag("android")
+                    Text(l10n.text("macOS Desktop")).tag("auto")
+                    Text(l10n.text("Android Phone (ADB)")).tag("android")
                 }
                 .pickerStyle(.segmented)
 
                 if vm.deviceTarget == "android" {
                     HStack {
-                        TextField("ADB Serial (blank = auto first USB/Wi-Fi phone)", text: $vm.adbSerial)
+                        TextField(l10n.text("ADB Serial (blank = auto first USB/Wi-Fi phone)"), text: $vm.adbSerial)
                             .font(.system(.body, design: .monospaced))
                             .onSubmit { vm.applyDeviceTarget() }
-                        Button("Refresh ADB") {
+                        Button(l10n.text("Refresh ADB")) {
                             Task { await vm.syncDeviceFromBackend(scanADB: true) }
                         }
-                        Button("Open Live Phone Mirror") {
+                        Button(l10n.text("Open Live Phone Mirror")) {
                             vm.openPhoneConsole()
                         }
                         .buttonStyle(.borderedProminent)
                     }
                     if !vm.adbDevices.isEmpty {
-                        Text("Detected ADB devices: \(vm.adbDevices.joined(separator: ", "))")
+                        Text(l10n.format("Detected ADB devices: %@", vm.adbDevices.joined(separator: ", ")))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("Connect an Android phone with USB Debugging enabled (or `adb connect <ip>:5555`). Speak into your Mac mic to control the phone.")
+                        Text(l10n.text("Connect an Android phone with USB Debugging enabled (or `adb connect <ip>:5555`). Speak into your Mac mic to control the phone."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
 
-            Section("Behavior") {
-                Toggle("Allow desktop control (Drive mode)", isOn: $vm.driveMode)
-                Toggle("Show virtual AI cursor overlay", isOn: $vm.virtualCursorEnabled)
-                Toggle("Route short replies & transcripts to bottom captions", isOn: $vm.routeRepliesToCaptions)
-                Toggle("Let model see MiniSkydive's own windows", isOn: $vm.letModelSeeOwnWindow)
+            Section(l10n.text("Behavior")) {
+                Toggle(l10n.text("Allow desktop control (Drive mode)"), isOn: $vm.driveMode)
+                Toggle(l10n.text("Show virtual AI cursor overlay"), isOn: $vm.virtualCursorEnabled)
+                Toggle(l10n.text("Route short replies & transcripts to bottom captions"), isOn: $vm.routeRepliesToCaptions)
+                Toggle(l10n.text("Let model see MiniSkydive's own windows"), isOn: $vm.letModelSeeOwnWindow)
             }
         }
     }
 
     private var permissionsTab: some View {
-        Form {
-            Section("macOS Privacy & Security") {
+        let l10n = localizer
+        return Form {
+            Section(l10n.text("macOS Privacy & Security")) {
                 permissionRow(
-                    title: "Screen Recording",
-                    detail: "Required for live vision context and proactive screen watch.",
+                    title: l10n.text("Screen Recording"),
+                    detail: l10n.text("Required for live vision context and proactive screen watch."),
                     granted: vm.hasScreenPermission,
                     action: { vm.requestScreenPermission() }
                 )
                 permissionRow(
-                    title: "Accessibility",
-                    detail: "Required to click, type, scroll, and execute shortcuts on macOS.",
+                    title: l10n.text("Accessibility"),
+                    detail: l10n.text("Required to click, type, scroll, and execute shortcuts on macOS."),
                     granted: vm.hasAccessibilityPermission,
                     action: { vm.requestAccessibilityPermission() }
                 )
                 permissionRow(
-                    title: "Microphone",
-                    detail: "Required for 7×24 real-time streaming voice input.",
+                    title: l10n.text("Microphone"),
+                    detail: l10n.text("Required for 7×24 real-time streaming voice input."),
                     granted: vm.hasMicPermission,
                     action: { vm.requestMicPermission() }
                 )
@@ -246,14 +283,14 @@ struct SettingsWindowView: View {
 
             Section {
                 HStack(spacing: 12) {
-                    Button("Refresh Status") {
+                    Button(l10n.text("Refresh Status")) {
                         vm.refreshPermissions()
                     }
-                    Button("Relaunch App") {
+                    Button(l10n.text("Relaunch App")) {
                         vm.relaunchApp()
                     }
                 }
-                Text("Tip: After replacing MiniSkydive with a newer build, if a switch in System Settings already shows ON but isn't recognized, select MiniSkydive, click '−' to remove it, then '+' to re-add it.")
+                Text(l10n.text("Tip: After replacing MiniSkydive with a newer build, if a switch in System Settings already shows ON but isn't recognized, select MiniSkydive, click '−' to remove it, then '+' to re-add it."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -268,44 +305,61 @@ struct SettingsWindowView: View {
             }
             Spacer()
             if granted {
-                Label("Granted", systemImage: "checkmark.circle.fill")
+                Label(localizer.text("Granted"), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
             } else {
-                Button("Grant…", action: action)
+                Button(localizer.text("Grant…"), action: action)
                     .buttonStyle(.borderedProminent)
             }
         }
     }
 }
 
+/// Keeps the hosting window's title in sync when the interface language changes.
+private struct WindowTitleSetter: NSViewRepresentable {
+    let title: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { view.window?.title = title }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard nsView.window?.title != title else { return }
+        nsView.window?.title = title
+    }
+}
+
 private struct ShortcutSettings: View {
     @ObservedObject var monitor: GlobalHotkeyMonitor
+    @Environment(\.appLocalizer) private var l10n
 
     var body: some View {
         Form {
             Section {
-                row(.toggleBar, "Floating bar", "menubar.rectangle")
-                row(.toggleVoice, "Live voice", "mic")
-                row(.toggleDraw, "Draw on screen", "pencil.tip")
+                row(.toggleBar, l10n.text("Floating bar"), "menubar.rectangle")
+                row(.toggleVoice, l10n.text("Live voice"), "mic")
+                row(.toggleDraw, l10n.text("Draw on screen"), "pencil.tip")
             } header: {
                 HStack {
-                    Text("Global Shortcuts")
+                    Text(l10n.text("Global Shortcuts"))
                     Spacer()
-                    Button("Restore Defaults") { monitor.restoreDefaults() }
+                    Button(l10n.text("Restore Defaults")) { monitor.restoreDefaults() }
                         .buttonStyle(.link)
                 }
             } footer: {
                 if let message = monitor.message {
-                    Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label(l10n.hotkeyMessage(message), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 } else {
                     Text(monitor.recording == nil
-                         ? "Click a shortcut to change it. Changes apply immediately."
-                         : "Press a key with ⌃ Control, ⌥ Option or ⌘ Command. Esc cancels.")
+                         ? l10n.text("Click a shortcut to change it. Changes apply immediately.")
+                         : l10n.text("Press a key with ⌃ Control, ⌥ Option or ⌘ Command. Esc cancels."))
                 }
             }
-            Section("Safety Controls · Fixed") {
-                LabeledContent("Clear ink or stop the task", value: "Esc")
-                LabeledContent("Pause voice and screen watch", value: "Esc × 2")
+            Section(l10n.text("Safety Controls · Fixed")) {
+                LabeledContent(l10n.text("Clear ink or stop the task"), value: "Esc")
+                LabeledContent(l10n.text("Pause voice and screen watch"), value: "Esc × 2")
             }
         }
         .onDisappear { monitor.cancelRecording() }
@@ -326,7 +380,7 @@ private struct ShortcutSettings: View {
                 if active { monitor.cancelRecording() }
                 else { monitor.beginRecording(action) }
             } label: {
-                Text(active ? "Press keys…" : monitor.label(action))
+                Text(active ? l10n.text("Press keys…") : monitor.label(action))
                     .font(.system(.body, design: .monospaced).weight(.medium))
                     .frame(minWidth: 100)
                     .padding(.vertical, 5)
@@ -335,7 +389,7 @@ private struct ShortcutSettings: View {
                                 in: RoundedRectangle(cornerRadius: 6))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Change " + title + " shortcut")
+            .accessibilityLabel(l10n.format("Change %@ shortcut", title))
             .accessibilityValue(monitor.label(action))
         }
         .padding(.vertical, 3)
@@ -344,40 +398,41 @@ private struct ShortcutSettings: View {
 
 private struct SpeechSettings: View {
     @ObservedObject var speech: WakeSpeech
+    @Environment(\.appLocalizer) private var l10n
 
     var body: some View {
-        Section("Speech Synthesis (Wake)") {
-            Picker("Engine", selection: $speech.cloud) {
+        Section(l10n.text("Speech Synthesis (Wake)")) {
+            Picker(l10n.text("Engine"), selection: $speech.cloud) {
                 Text("macOS").tag(false)
-                Text("Aliyun CosyVoice").tag(true)
+                Text(l10n.text("Aliyun CosyVoice")).tag(true)
             }
             .pickerStyle(.segmented)
 
             if speech.cloud {
-                TextField("TTS Model", text: $speech.model)
+                TextField(l10n.text("TTS Model"), text: $speech.model)
                     .font(.system(.body, design: .monospaced))
-                TextField("Voice ID", text: $speech.voice)
+                TextField(l10n.text("Voice ID"), text: $speech.voice)
                     .font(.system(.body, design: .monospaced))
-                TextField("Workspace ID (optional)", text: $speech.workspace)
+                TextField(l10n.text("Workspace ID (optional)"), text: $speech.workspace)
                     .font(.system(.body, design: .monospaced))
                 HStack {
-                    SecureField(speech.hasSavedKey ? "Saved (enter to replace)" : "API Key",
+                    SecureField(speech.hasSavedKey ? l10n.text("Saved (enter to replace)") : l10n.text("API Key"),
                                 text: $speech.keyInput)
                         .font(.system(.body, design: .monospaced))
                     if speech.hasSavedKey {
-                        Button("Clear") { speech.clearKey() }
+                        Button(l10n.text("Clear")) { speech.clearKey() }
                     }
                 }
-                Text("Preview and Wake text are sent to Aliyun (Beijing) for duplex streaming.")
+                Text(l10n.text("Preview and Wake text are sent to Aliyun (Beijing) for duplex streaming."))
                     .font(.callout).foregroundStyle(.secondary)
                 if let error = speech.error {
-                    Text(error).font(.caption).foregroundStyle(.red)
+                    Text(l10n.speechError(error)).font(.caption).foregroundStyle(.red)
                 }
             } else {
-                Text("On-device speech synthesis — works offline with no API key required.")
+                Text(l10n.text("On-device speech synthesis — works offline with no API key required."))
                     .font(.callout).foregroundStyle(.secondary)
             }
-            Button("Preview") { speech.preview() }
+            Button(l10n.text("Preview")) { speech.preview() }
                 .disabled(speech.busy)
         }
     }

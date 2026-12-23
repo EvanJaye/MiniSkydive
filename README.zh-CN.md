@@ -126,6 +126,8 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 
 启用后，客户端将试听文本、唤醒提示和回复文本发送至百炼，边接收边播放 PCM 音频。云端合成失败时会自动使用系统语音，错误信息显示在渠道设置中。Live 模式的语音链路保持原样。
 
+设置窗口支持中英双语：在 **Settings → General → Interface language** 中可选择 **跟随系统**、**简体中文** 或 **English**，切换后设置界面文案立即生效并跨启动保存。
+
 源码运行时第一次启用会下载 [Zipformer KWS](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html) 到 `~/.cache/miniskydive`。在 `config.toml` 的 `[vad]` 下可设置 `kws_threshold`（默认 0.25，越大越严格）。音频通过客户端配置的 WebSocket 传给后端，请使用本机后端进行本地唤醒检测。
 
 ## 开放模型配置（URL / Model / Token）

@@ -122,6 +122,8 @@ Wake uses the macOS system voice by default. In **Settings → API & Model → S
 
 With CosyVoice selected, the app sends preview text, wake prompts and replies to Alibaba Cloud and plays incoming PCM audio over a duplex WebSocket. Synthesis errors appear in settings and trigger local speech fallback. Live mode is unchanged.
 
+The Settings window is bilingual: choose **System**, **简体中文**, or **English** under **Settings → General → Interface language**. The change applies immediately and is remembered across launches.
+
 ## Open API Configuration (URL, Model &amp; Token)
 
 Bring **any OpenAI-compatible HTTP Vision LLM**, **OpenAI Realtime WebSocket API**, or **Google Gemini Live WebSocket API**, plus toggleable **Virtual AI Cursor** (`↖ AI` pointer glide indicator). Configure your **Protocol Mode**, **URL**, **Model**, and **API Token** in whichever way fits your workflow:

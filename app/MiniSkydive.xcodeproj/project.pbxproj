@@ -19,15 +19,17 @@
 		514B4C8615F8B0C4B2991320 /* ScreenCaptureEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6659704317696C586E7D17BE /* ScreenCaptureEngine.swift */; };
 		61EE77C98B51E30B874DD05A /* SkydiveInkToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6A1398F1A06BBDE8DC1D3D6 /* SkydiveInkToolbar.swift */; };
 		6EBEDA4EADD20B89A911B779 /* FloatingCompanionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4951583F9C7731C7DA96A5C6 /* FloatingCompanionView.swift */; };
+		730FA1BB00F588DE142E57AA /* CosyVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC5179B9931749E3838CE0EA /* CosyVoice.swift */; };
 		7E45C4D9445127433B3A9529 /* OverlayCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 022BA36572AA0F0609A33C42 /* OverlayCoordinator.swift */; };
 		8506AE5A7FBD85BCA8DFBBF1 /* libMiniSkydiveKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = CBF0DB146BF6FCCBDDC8BE0F /* libMiniSkydiveKit.a */; };
 		8BD70C08A89799A1946C57BB /* SkydiveMetalInk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7873AE79198704FC1CE7C6B3 /* SkydiveMetalInk.swift */; };
 		8EA7A1ED0F905DDBCC5CEB6E /* BrandMark.png in Resources */ = {isa = PBXBuildFile; fileRef = 967B8745A5AFC182F291ED4C /* BrandMark.png */; };
 		A28E379D0C85B691F6D3F09B /* FloatingBarPlacement.swift in Sources */ = {isa = PBXBuildFile; fileRef = D36E1FD34F48CB4CDC08C8AF /* FloatingBarPlacement.swift */; };
-		BCD907120C85B691F6D3F09B /* CosyVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA238714F48CB4CDC08C8AF /* CosyVoice.swift */; };
 		A84FA1DAB9E83D90E88A511A /* QuartzActionExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87A42116A63487AA6FEDFBC8 /* QuartzActionExecutor.swift */; };
 		C53DB61D80C4B2EB297AF1A4 /* SkydiveSessionClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 372FACC8F191C5BB93D28644 /* SkydiveSessionClient.swift */; };
 		CF0ACF41702AE3DFCE758439 /* BrainLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27504A20B05B476741B718B2 /* BrainLauncher.swift */; };
+		D02E619598AB967E06EAC74A /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34E20CA974BB08E2EE3200AA /* AppLanguage.swift */; };
+		D0BE3044B2C385CF292E5106 /* AppLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = E88E4DD4C06547E1ED3DB83C /* AppLocalization.swift */; };
 		D757B63F5DAC565C0CBD13F0 /* MiniSkydiveMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36267261764D34E2CA23F60B /* MiniSkydiveMain.swift */; };
 		E202CA1EE54C3778662953F8 /* DisplayTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFB19096B0CB4D1275E6354E /* DisplayTracker.swift */; };
 		F79AA7E4F776E4B27B6CA1E4 /* MicCaptureEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE9297F1E5AA223E3CD3CBAD /* MicCaptureEngine.swift */; };
@@ -49,6 +51,7 @@
 		1EA5F556287F52D943423BE2 /* SkydiveCaptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkydiveCaptions.swift; sourceTree = "<group>"; };
 		27504A20B05B476741B718B2 /* BrainLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrainLauncher.swift; sourceTree = "<group>"; };
 		2E5CF2ACF461FB0E57CFA6C3 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
+		34E20CA974BB08E2EE3200AA /* AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguage.swift; sourceTree = "<group>"; };
 		36267261764D34E2CA23F60B /* MiniSkydiveMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniSkydiveMain.swift; sourceTree = "<group>"; };
 		372FACC8F191C5BB93D28644 /* SkydiveSessionClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkydiveSessionClient.swift; sourceTree = "<group>"; };
 		4951583F9C7731C7DA96A5C6 /* FloatingCompanionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingCompanionView.swift; sourceTree = "<group>"; };
@@ -60,14 +63,15 @@
 		967B8745A5AFC182F291ED4C /* BrandMark.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = BrandMark.png; sourceTree = "<group>"; };
 		AE9297F1E5AA223E3CD3CBAD /* MicCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicCaptureEngine.swift; sourceTree = "<group>"; };
 		B4939B2660E285A9A34355D9 /* MiniSkydiveViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniSkydiveViewModel.swift; sourceTree = "<group>"; };
+		BC5179B9931749E3838CE0EA /* CosyVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CosyVoice.swift; sourceTree = "<group>"; };
 		BD080947724247C383B70745 /* MiniSkydive Dev.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "MiniSkydive Dev.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		C3B3436836ADAED9DA019003 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		C6A1398F1A06BBDE8DC1D3D6 /* SkydiveInkToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkydiveInkToolbar.swift; sourceTree = "<group>"; };
 		CBF0DB146BF6FCCBDDC8BE0F /* libMiniSkydiveKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libMiniSkydiveKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		CF60D53ECBF33C3C9C5DDB33 /* SettingsWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowView.swift; sourceTree = "<group>"; };
 		D36E1FD34F48CB4CDC08C8AF /* FloatingBarPlacement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingBarPlacement.swift; sourceTree = "<group>"; };
-		FEA238714F48CB4CDC08C8AF /* CosyVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CosyVoice.swift; sourceTree = "<group>"; };
 		DD22C6398B142C101581A20B /* GlobalHotkeyMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalHotkeyMonitor.swift; sourceTree = "<group>"; };
+		E88E4DD4C06547E1ED3DB83C /* AppLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLocalization.swift; sourceTree = "<group>"; };
 		ED3E6A77F78680C578A7F9BD /* Shortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shortcut.swift; sourceTree = "<group>"; };
 		EFB19096B0CB4D1275E6354E /* DisplayTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayTracker.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -139,6 +143,7 @@
 		694E2334A7BE771159EC6B77 /* MiniSkydiveApp */ = {
 			isa = PBXGroup;
 			children = (
+				E88E4DD4C06547E1ED3DB83C /* AppLocalization.swift */,
 				4951583F9C7731C7DA96A5C6 /* FloatingCompanionView.swift */,
 				7F3D8B61297253F47C4DB4B0 /* HistoryWindowView.swift */,
 				2E5CF2ACF461FB0E57CFA6C3 /* KeychainStore.swift */,
@@ -153,9 +158,10 @@
 		81EC1E8C69E9E8DCF25B3495 /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				34E20CA974BB08E2EE3200AA /* AppLanguage.swift */,
 				27504A20B05B476741B718B2 /* BrainLauncher.swift */,
+				BC5179B9931749E3838CE0EA /* CosyVoice.swift */,
 				D36E1FD34F48CB4CDC08C8AF /* FloatingBarPlacement.swift */,
-				FEA238714F48CB4CDC08C8AF /* CosyVoice.swift */,
 				0CB44A1E1355FFDEA7102AA5 /* MiniSkydiveTypes.swift */,
 			);
 			path = Core;
@@ -310,6 +316,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D0BE3044B2C385CF292E5106 /* AppLocalization.swift in Sources */,
 				6EBEDA4EADD20B89A911B779 /* FloatingCompanionView.swift in Sources */,
 				35F86D252278BD7A63070BE4 /* HistoryWindowView.swift in Sources */,
 				17D73C31515B6B8650D78CF1 /* KeychainStore.swift in Sources */,
@@ -323,10 +330,11 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D02E619598AB967E06EAC74A /* AppLanguage.swift in Sources */,
 				CF0ACF41702AE3DFCE758439 /* BrainLauncher.swift in Sources */,
+				730FA1BB00F588DE142E57AA /* CosyVoice.swift in Sources */,
 				E202CA1EE54C3778662953F8 /* DisplayTracker.swift in Sources */,
 				A28E379D0C85B691F6D3F09B /* FloatingBarPlacement.swift in Sources */,
-				BCD907120C85B691F6D3F09B /* CosyVoice.swift in Sources */,
 				32DAFDF25D384FFC00EF511F /* GlobalHotkeyMonitor.swift in Sources */,
 				F79AA7E4F776E4B27B6CA1E4 /* MicCaptureEngine.swift in Sources */,
 				4725F301422F8A315BD4FD9C /* MiniSkydiveTypes.swift in Sources */,

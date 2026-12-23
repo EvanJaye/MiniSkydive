@@ -36,7 +36,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         guard !savingWakeWord, connection == .connected else { return }
         let word = wakeWordDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard word.range(of: "^[一-鿿]{2,12}$", options: .regularExpression) != nil else {
-            wakeWordError = "请输入 2～12 个汉字，不含空格或标点。"
+            wakeWordError = "Enter 2–12 Chinese characters with no spaces or punctuation."
             return
         }
         wakeWordError = nil
@@ -852,7 +852,7 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }
         guard let secret else {
-            error = "缺少百炼 API Key，已使用系统语音。"
+            error = "Missing Bailian API key — using system speech instead."
             playLocal(item.text)
             return
         }
@@ -869,7 +869,7 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
                 finish()
             } catch {
                 guard !Task.isCancelled else { return }
-                self.error = "CosyVoice：\(error.localizedDescription)。已使用系统语音。"
+                self.error = "CosyVoice: \(error.localizedDescription) — using system speech instead."
                 playLocal(item.text)
             }
         }
