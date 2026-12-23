@@ -18,9 +18,10 @@ final class FloatingBarPanel: NSPanel {
         level = .floating
         sharingType = .readOnly
         isOpaque = false
-        backgroundColor = .clear
+        // A fully clear backing leaves holes in WindowServer hit testing under SwiftUI materials.
+        backgroundColor = NSColor.black.withAlphaComponent(1.0 / 255.0)
         hasShadow = false
-        isMovableByWindowBackground = true
+        isMovableByWindowBackground = false
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -49,6 +50,15 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
         vm.onToggleBarRequested = { [weak self] in
             self?.toggleFloatingPanel(focus: true)
         }
+
+        // If displays are unplugged / rearranged, keep the dragged bar reachable.
+        NotificationCenter.default
+            .publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.keepFloatingPanelOnScreen()
+            }
+            .store(in: &cancellables)
 
         // Keep the Floating Bar clickable above the full-screen Metal ink canvas during Draw mode
         vm.overlay.model.$drawModeActive
@@ -234,11 +244,9 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let width: CGFloat = 596
         let height: CGFloat = 86
-        let origin = NSPoint(
-            x: visible.midX - width / 2,
-            y: visible.minY + 18
-        )
-        let rect = NSRect(origin: origin, size: NSSize(width: width, height: height))
+        let size = NSSize(width: width, height: height)
+        let origin = initialFloatingOrigin(size: size, fallbackVisible: visible)
+        let rect = NSRect(origin: origin, size: size)
         let panel = FloatingBarPanel(contentRect: rect)
 
         let contentView = FloatingCompanionView(
@@ -247,17 +255,55 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
             openHistory: { [weak self] in self?.openHistoryWindow() },
             onHeightChange: { [weak self] newHeight in
                 self?.resizeFloatingPanel(toHeight: newHeight)
-            }
+            },
+            onBarDragEnded: { [weak self] in self?.floatingBarDragEnded() }
         )
         let hostView = NSHostingView(rootView: contentView)
         hostView.frame = NSRect(origin: .zero, size: rect.size)
         hostView.autoresizingMask = [.width, .height]
         hostView.wantsLayer = true
         hostView.layer?.backgroundColor = NSColor.clear.cgColor
+        // Without this NSHostingView auto-sizes the window to its fitting height,
+        // top-anchoring the resize and drifting the restored position on every launch.
+        hostView.sizingOptions = []
         panel.contentView = hostView
         panel.setFrame(rect, display: true)
         panel.orderFrontRegardless()
         self.floatingPanel = panel
+    }
+
+    /// Restore the last dragged position (clamped to a connected screen) or fall back
+    /// to the original bottom-centre launch spot.
+    private func initialFloatingOrigin(size: CGSize, fallbackVisible: CGRect) -> CGPoint {
+        let visibleFrames = NSScreen.screens.map(\.visibleFrame)
+        guard let saved = FloatingBarPlacement.loadOrigin(from: .standard),
+              let visible = FloatingBarPlacement.hostingVisibleFrame(
+                  for: CGRect(origin: saved, size: size), among: visibleFrames) else {
+            return FloatingBarPlacement.defaultOrigin(size: size, visible: fallbackVisible)
+        }
+        return FloatingBarPlacement.clamped(origin: saved, size: size, visible: visible)
+    }
+
+    /// Called when a drag on the bar's blank area finishes: keep the bar reachable and
+    /// remember where the user put it.
+    private func floatingBarDragEnded() {
+        keepFloatingPanelOnScreen()
+        if let panel = floatingPanel {
+            FloatingBarPlacement.saveOrigin(panel.frame.origin, to: .standard)
+        }
+    }
+
+    /// Clamp the panel into the screen it overlaps most (or the nearest screen after
+    /// a display change) so it can never be dragged somewhere unreachable.
+    private func keepFloatingPanelOnScreen() {
+        guard let panel = floatingPanel else { return }
+        let frame = panel.frame
+        let visibleFrames = NSScreen.screens.map(\.visibleFrame)
+        guard let visible = FloatingBarPlacement.hostingVisibleFrame(for: frame, among: visibleFrames) else { return }
+        let origin = FloatingBarPlacement.clamped(origin: frame.origin, size: frame.size, visible: visible)
+        guard origin != frame.origin else { return }
+        panel.setFrameOrigin(origin)
+        FloatingBarPlacement.saveOrigin(origin, to: .standard)
     }
 
     private func resizeFloatingPanel(toHeight targetHeight: CGFloat) {
@@ -266,9 +312,17 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
         var frame = panel.frame
         let widthChanged = abs(frame.size.width - 596) > 1
         guard widthChanged || abs(frame.size.height - clamped) > 1 else { return }
+        let visible = FloatingBarPlacement.hostingVisibleFrame(
+            for: frame, among: NSScreen.screens.map(\.visibleFrame))
         // Keep bottom edge anchored so drawers & reply cards grow upward
         frame.size.width = 596
         frame.size.height = clamped
+        if let visible {
+            // Near the top of the screen the expanded drawer would be cut off, so slide
+            // the whole panel back into the visible frame temporarily without overwriting
+            // the user's saved drag position.
+            frame.origin = FloatingBarPlacement.clamped(origin: frame.origin, size: frame.size, visible: visible)
+        }
         panel.setFrame(frame, display: true, animate: false)
     }
 

@@ -82,6 +82,7 @@ struct FloatingCompanionView: View {
     var openSettings: () -> Void
     var openHistory: () -> Void
     var onHeightChange: (CGFloat) -> Void
+    var onBarDragEnded: () -> Void = {}
 
     @FocusState private var inputFocused: Bool
     @State private var drawer: DrawerKind = .none
@@ -269,6 +270,11 @@ struct FloatingCompanionView: View {
             Rectangle()
                 .fill(Color.primary.opacity(0.12))
                 .frame(width: 0.8, height: 20)
+                .overlay {
+                    // Cover both 10pt gaps without changing the divider's layout.
+                    FloatingBarDragArea(onDragEnded: onBarDragEnded)
+                        .frame(width: 20, height: 48)
+                }
 
             // Right: Compact drawer toggles
             HStack(spacing: 4) {
@@ -297,6 +303,7 @@ struct FloatingCompanionView: View {
             Capsule()
                 .fill(.regularMaterial)
                 .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
+                .allowsHitTesting(false)
         )
         .overlay(
             Capsule()
@@ -311,6 +318,7 @@ struct FloatingCompanionView: View {
                     ),
                     lineWidth: vm.isSpeaking || inputFocused ? 1.8 : 1.5
                 )
+                .allowsHitTesting(false)
         )
     }
 
@@ -321,6 +329,7 @@ struct FloatingCompanionView: View {
                 .foregroundStyle(active ? MSDesign.indigo : .secondary)
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(active ? MSDesign.indigo.opacity(0.14) : Color.clear))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(help)
@@ -332,10 +341,12 @@ struct FloatingCompanionView: View {
         HStack(spacing: 8) {
             Image(systemName: "wifi.exclamationmark")
                 .foregroundStyle(MSDesign.amber)
+                .allowsHitTesting(false)
             Text(note)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
+                .allowsHitTesting(false)
             Spacer()
             Button("Reconnect") {
                 vm.bootAndConnect()
@@ -372,10 +383,12 @@ struct FloatingCompanionView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 13))
                 .foregroundStyle(MSDesign.amber)
+                .allowsHitTesting(false)
             Text(msg)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
+                .allowsHitTesting(false)
             Spacer(minLength: 4)
             if micNotDetermined && !needScreen {
                 Button("Allow Mic") {
@@ -436,9 +449,11 @@ struct FloatingCompanionView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Circle().fill(accent).frame(width: 6, height: 6)
+                    .allowsHitTesting(false)
                 Text(b.isTranscript ? "LIVE VOICE" : "MINISKYDIVE")
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(accent)
+                    .allowsHitTesting(false)
                 Spacer()
                 Button { vm.dismissBubble() } label: {
                     Image(systemName: "xmark")
@@ -469,14 +484,19 @@ struct FloatingCompanionView: View {
         .padding(.vertical, 12)
         .frame(width: barWidth)
         .fixedSize(horizontal: false, vertical: true)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.regularMaterial)
-                .shadow(color: Color.black.opacity(0.20), radius: 10, y: 4)
-        )
+        .background {
+            ZStack {
+                FloatingBarDragArea(onDragEnded: onBarDragEnded)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(.regularMaterial)
+                    .shadow(color: Color.black.opacity(0.20), radius: 10, y: 4)
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(accent.opacity(0.72), lineWidth: 1.4)
+                .allowsHitTesting(false)
         )
     }
 
@@ -508,7 +528,7 @@ struct FloatingCompanionView: View {
                     }
                 }
             }
-            Divider()
+            Divider().allowsHitTesting(false)
             HStack(spacing: 10) {
                 Toggle("Captions for Replies", isOn: $vm.routeRepliesToCaptions)
                     .frame(width: 196)
@@ -552,11 +572,13 @@ struct FloatingCompanionView: View {
                 Text("OPEN API CONFIGURATION")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(MSDesign.indigo)
+                    .allowsHitTesting(false)
                 Spacer()
                 if let banner = vm.configBanner {
                     Text(banner)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(banner.hasPrefix("Saved") ? MSDesign.emerald : MSDesign.rose)
+                        .allowsHitTesting(false)
                 }
                 Button { drawer = .none } label: {
                     Image(systemName: "xmark")
@@ -599,12 +621,13 @@ struct FloatingCompanionView: View {
                 }
             }
 
-            Divider().opacity(0.35)
+            Divider().opacity(0.35).allowsHitTesting(false)
 
             HStack {
                 Text("SPEECH / ASR")
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .allowsHitTesting(false)
                 Spacer()
                 Picker("", selection: $vm.asrMode) {
                     Text("Built-in Local").tag("local")
@@ -683,6 +706,7 @@ struct FloatingCompanionView: View {
                 Text(vm.activeTask != nil ? "ACTIVE TASK" : "RECENT RUNS")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(MSDesign.indigo)
+                    .allowsHitTesting(false)
                 Spacer()
                 Button("Full History") { drawer = .none; openHistory() }
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(MSDesign.indigo).buttonStyle(.plain)
@@ -762,13 +786,17 @@ struct FloatingCompanionView: View {
     }
 
     private func drawerSurface(stroke: Color) -> some View {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .fill(.regularMaterial)
-            .shadow(color: Color.black.opacity(0.20), radius: 10, y: 4)
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(stroke, lineWidth: 1.4)
-            )
+        ZStack {
+            FloatingBarDragArea(onDragEnded: onBarDragEnded)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.regularMaterial)
+                .shadow(color: Color.black.opacity(0.20), radius: 10, y: 4)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(stroke, lineWidth: 1.4)
+                )
+                .allowsHitTesting(false)
+        }
     }
 
     private func relativeAge(_ date: Date) -> String {
@@ -801,5 +829,79 @@ private struct BarWaveform: View {
                 }
             }
         }
+    }
+}
+
+/// Used above the divider and behind the bar and drawer controls.
+private struct FloatingBarDragArea: NSViewRepresentable {
+    var onDragEnded: () -> Void
+
+    func makeNSView(context: Context) -> FloatingBarDragAreaView {
+        let view = FloatingBarDragAreaView()
+        view.onDragEnded = onDragEnded
+        return view
+    }
+
+    func updateNSView(_ nsView: FloatingBarDragAreaView, context: Context) {
+        nsView.onDragEnded = onDragEnded
+    }
+}
+
+final class FloatingBarDragAreaView: NSView {
+    var onDragEnded: (() -> Void)?
+    private var dragStartMouse: NSPoint?
+    private var dragStartOrigin: NSPoint?
+    private var didMove = false
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        dragStartMouse = window.convertPoint(toScreen: event.locationInWindow)
+        dragStartOrigin = window.frame.origin
+        didMove = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let window,
+              let startMouse = dragStartMouse,
+              let startOrigin = dragStartOrigin else { return }
+        let current = window.convertPoint(toScreen: event.locationInWindow)
+        let newOrigin = NSPoint(
+            x: startOrigin.x + (current.x - startMouse.x),
+            y: startOrigin.y + (current.y - startMouse.y)
+        )
+        if newOrigin != window.frame.origin {
+            didMove = true
+            window.setFrameOrigin(newOrigin)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let moved = didMove
+        dragStartMouse = nil
+        dragStartOrigin = nil
+        didMove = false
+        if moved {
+            onDragEnded?()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            dragStartMouse = nil
+            dragStartOrigin = nil
+            didMove = false
+        }
+        super.viewWillMove(toWindow: newWindow)
     }
 }
