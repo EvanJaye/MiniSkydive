@@ -180,6 +180,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         overlay.model.routeRepliesToCaptions = routeRepliesToCaptions
         overlay.virtualCursorEnabled = virtualCursorEnabled
         overlay.model.objectWillChange
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
 

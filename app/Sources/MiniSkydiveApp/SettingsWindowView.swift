@@ -344,7 +344,11 @@ private struct WindowTitleSetter: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         guard nsView.window?.title != title else { return }
-        nsView.window?.title = title
+        DispatchQueue.main.async {
+            if nsView.window?.title != title {
+                nsView.window?.title = title
+            }
+        }
     }
 }
 

@@ -188,11 +188,9 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
         let toggleDraw = NSMenuItem(title: "", action: #selector(menuToggleDraw), keyEquivalent: "")
         toggleDraw.target = self
         menu.addItem(toggleDraw)
-        vm.hotkeys.$bindings.sink { [weak vm] _ in
-            vm?.objectWillChange.send()
-        }.store(in: &cancellables)
         vm.hotkeys.$bindings.receive(on: DispatchQueue.main).sink { [weak vm] _ in
             guard let keys = vm?.hotkeys else { return }
+            vm?.objectWillChange.send()
             toggleBar.title = "Show / Hide Floating Bar (\(keys.label(.toggleBar)))"
             toggleLive.title = "Toggle Live Voice (\(keys.label(.toggleVoice)))"
             toggleDraw.title = "Draw on Screen (\(keys.label(.toggleDraw)))"
@@ -337,7 +335,7 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
             // the user's saved drag position.
             frame.origin = FloatingBarPlacement.clamped(origin: frame.origin, size: frame.size, visible: visible)
         }
-        panel.setFrame(frame, display: true, animate: false)
+        panel.setFrame(frame, display: false, animate: false)
     }
 
     func showFloatingPanel(focus: Bool = false) {

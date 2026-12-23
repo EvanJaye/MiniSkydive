@@ -50,7 +50,9 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     public let executor = QuartzActionExecutor()
 
     private var urlSession: URLSession!
+    private let stateLock = NSLock()
     private var webSocket: URLSessionWebSocketTask?
+    private var isSocketOpen: Bool = false
     private var wsURL: URL
     private var driveMode: Bool = true
     public var wakeMode = false
@@ -81,7 +83,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     }
 
     public func updateEndpoint(_ url: URL) {
-        wsURL = url
+        stateLock.withLock { wsURL = url }
     }
 
     public func setDriveMode(_ enabled: Bool) {
@@ -97,22 +99,29 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     }
 
     public func connect(liveOn: Bool, driveMode: Bool, includeOwnWindows: Bool) {
-        self.wantLive = liveOn
-        self.driveMode = driveMode
-        self.includeOwnWindows = includeOwnWindows
-        self.isStopped = false
-        self.reconnectAttempt = 0
+        stateLock.withLock {
+            self.wantLive = liveOn
+            self.driveMode = driveMode
+            self.includeOwnWindows = includeOwnWindows
+            self.isStopped = false
+            self.reconnectAttempt = 0
+        }
         openSocket()
     }
 
     public func disconnect() {
-        isStopped = true
-        reconnectTask?.cancel()
-        reconnectTask = nil
-        receiveTask?.cancel()
-        receiveTask = nil
-        webSocket?.cancel(with: .goingAway, reason: nil)
-        webSocket = nil
+        let oldTask: URLSessionWebSocketTask? = stateLock.withLock {
+            isStopped = true
+            isSocketOpen = false
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            receiveTask?.cancel()
+            receiveTask = nil
+            let task = webSocket
+            webSocket = nil
+            return task
+        }
+        oldTask?.cancel(with: .goingAway, reason: nil)
         micCapture.stop()
         Task { await screenCapture.stop() }
         notifyMain { $0.sessionDidChangeConnection(.offline, detail: nil) }
@@ -276,18 +285,35 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     // MARK: - Internal Socket Management
 
     private func openSocket() {
-        guard !isStopped else { return }
-        receiveTask?.cancel()
-        webSocket?.cancel(with: .goingAway, reason: nil)
+        let (shouldOpen, previousTask, url) = stateLock.withLock { () -> (Bool, URLSessionWebSocketTask?, URL) in
+            guard !isStopped else { return (false, nil, wsURL) }
+            receiveTask?.cancel()
+            receiveTask = nil
+            let prev = webSocket
+            webSocket = nil
+            isSocketOpen = false
+            sessionStartTime = CFAbsoluteTimeGetCurrent()
+            audioSeq = 0
+            return (true, prev, wsURL)
+        }
+        guard shouldOpen else { return }
+        previousTask?.cancel(with: .goingAway, reason: nil)
 
-        notifyMain { $0.sessionDidChangeConnection(.connecting, detail: "Connecting to \(self.wsURL.host ?? "127.0.0.1")") }
+        notifyMain { $0.sessionDidChangeConnection(.connecting, detail: "Connecting to \(url.host ?? "127.0.0.1")") }
 
-        sessionStartTime = CFAbsoluteTimeGetCurrent()
-        audioSeq = 0
-        let task = urlSession.webSocketTask(with: wsURL)
+        let task = urlSession.webSocketTask(with: url)
         task.maximumMessageSize = 32 * 1024 * 1024
-        self.webSocket = task
-        task.resume()
+        let installed = stateLock.withLock { () -> Bool in
+            guard !isStopped else { return false }
+            webSocket = task
+            isSocketOpen = false
+            return true
+        }
+        if installed {
+            task.resume()
+        } else {
+            task.cancel(with: .goingAway, reason: nil)
+        }
     }
 
     public func urlSession(
@@ -295,8 +321,13 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         webSocketTask: URLSessionWebSocketTask,
         didOpenWithProtocol protocol: String?
     ) {
-        guard webSocketTask === self.webSocket else { return }
-        reconnectAttempt = 0
+        let accepted = stateLock.withLock { () -> Bool in
+            guard !isStopped, webSocketTask === webSocket else { return false }
+            isSocketOpen = true
+            reconnectAttempt = 0
+            return true
+        }
+        guard accepted else { return }
         sendHandshake()
         startReceiving(on: webSocketTask)
     }
@@ -307,15 +338,12 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
         reason: Data?
     ) {
-        guard webSocketTask === self.webSocket else { return }
-        scheduleReconnect(reason: "Connection closed")
+        scheduleReconnect(for: webSocketTask, reason: "Connection closed")
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard task === self.webSocket else { return }
-        if let error, !isStopped {
-            scheduleReconnect(reason: error.localizedDescription)
-        }
+        guard let wsTask = task as? URLSessionWebSocketTask, let error else { return }
+        scheduleReconnect(for: wsTask, reason: error.localizedDescription)
     }
 
     private func sendHandshake() {
@@ -333,9 +361,8 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func startReceiving(on task: URLSessionWebSocketTask) {
-        receiveTask?.cancel()
-        receiveTask = Task { [weak self] in
-            while let self, !Task.isCancelled, !self.isStopped {
+        let receiveJob = Task { [weak self] in
+            while let self, !Task.isCancelled, !self.stateLock.withLock({ self.isStopped }) {
                 do {
                     let message = try await task.receive()
                     switch message {
@@ -349,38 +376,57 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                         break
                     }
                 } catch {
-                    if !self.isStopped && !Task.isCancelled {
-                        self.scheduleReconnect(reason: error.localizedDescription)
+                    if !Task.isCancelled {
+                        self.scheduleReconnect(for: task, reason: error.localizedDescription)
                     }
                     break
                 }
             }
         }
+        stateLock.withLock {
+            receiveTask?.cancel()
+            receiveTask = receiveJob
+        }
     }
 
-    private func scheduleReconnect(reason: String) {
-        guard !isStopped else { return }
-        webSocket = nil
-        receiveTask?.cancel()
+    private func scheduleReconnect(for task: URLSessionWebSocketTask, reason: String) {
+        let delay: Double? = stateLock.withLock {
+            guard !isStopped, task === webSocket else { return nil }
+            webSocket = nil
+            isSocketOpen = false
+            receiveTask?.cancel()
+            receiveTask = nil
+            reconnectAttempt += 1
+            return min(6.0, pow(1.5, Double(min(reconnectAttempt, 5))) * 0.5)
+        }
+        guard let delay else { return }
+
         micCapture.stop()
         Task { await screenCapture.stop() }
 
-        reconnectAttempt += 1
-        let delay = min(6.0, pow(1.5, Double(min(reconnectAttempt, 5))) * 0.5)
+        NSLog("MiniSkydive session disconnected (%@); reconnecting in %.1fs", reason, delay)
         notifyMain { $0.sessionDidChangeConnection(.unreachable, detail: reason) }
 
-        reconnectTask?.cancel()
-        reconnectTask = Task { [weak self] in
+        let retry = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard let self, !Task.isCancelled, !self.isStopped else { return }
+            guard let self, !Task.isCancelled, !self.stateLock.withLock({ self.isStopped }) else { return }
             self.openSocket()
+        }
+        stateLock.withLock {
+            reconnectTask?.cancel()
+            reconnectTask = retry
         }
     }
 
     private func wireMediaCallbacks() {
         screenCapture.onFrame = { [weak self] jpegData, meta in
-            guard let self, !self.isStopped else { return }
-            let ts = max(0, CFAbsoluteTimeGetCurrent() - self.sessionStartTime)
+            guard let self else { return }
+            let startTime: CFAbsoluteTime? = self.stateLock.withLock {
+                guard !self.isStopped, self.isSocketOpen else { return nil }
+                return self.sessionStartTime
+            }
+            guard let startTime else { return }
+            let ts = max(0, CFAbsoluteTimeGetCurrent() - startTime)
             let packet = MediaPacketCodec.encode(
                 channel: .jpegFrame,
                 timestamp: ts,
@@ -399,19 +445,25 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         }
 
         micCapture.onPCMChunk = { [weak self] pcmData, level in
-            guard let self, !self.isStopped else { return }
+            guard let self else { return }
+            guard !self.stateLock.withLock({ self.isStopped }) else { return }
             let now = CFAbsoluteTimeGetCurrent()
             if (now - self.lastLevelReportTime) >= 0.05 {
                 self.lastLevelReportTime = now
                 self.notifyMain { $0.sessionDidUpdateMicLevel(level) }
             }
             guard !pcmData.isEmpty else { return }
-            self.audioSeq &+= 1
-            let ts = max(0, now - self.sessionStartTime)
+            let snapshot: (UInt32, CFAbsoluteTime)? = self.stateLock.withLock {
+                guard !self.isStopped, self.isSocketOpen else { return nil }
+                self.audioSeq &+= 1
+                return (self.audioSeq, self.sessionStartTime)
+            }
+            guard let (seq, startTime) = snapshot else { return }
+            let ts = max(0, now - startTime)
             let packet = MediaPacketCodec.encode(
                 channel: .pcm24kMono,
                 timestamp: ts,
-                sequence: self.audioSeq,
+                sequence: seq,
                 payload: pcmData
             )
             self.sendBinary(packet)
@@ -438,23 +490,42 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     // MARK: - Protocol Encoding & Decoding
 
     private func sendBinary(_ data: Data, completion: (() -> Void)? = nil) {
-        webSocket?.send(.data(data)) { _ in completion?() }
+        let ws: URLSessionWebSocketTask? = stateLock.withLock {
+            guard !isStopped, isSocketOpen else { return nil }
+            return webSocket
+        }
+        guard let ws else { return }
+        ws.send(.data(data)) { [weak self] error in
+            if let error {
+                self?.scheduleReconnect(for: ws, reason: error.localizedDescription)
+                return
+            }
+            completion?()
+        }
     }
 
     private func sendJSON(type: String, data: [String: Any]) {
-        guard let ws = webSocket else { return }
+        let snapshot: (URLSessionWebSocketTask, String, CFAbsoluteTime)? = stateLock.withLock {
+            guard !isStopped, isSocketOpen, let ws = webSocket else { return nil }
+            return (ws, sessionId, sessionStartTime)
+        }
+        guard let (ws, sid, startTime) = snapshot else { return }
         let envelope: [String: Any] = [
             "type": type,
             "id": "cli_\(UUID().uuidString.prefix(12))",
-            "session": sessionId,
-            "ts": max(0, CFAbsoluteTimeGetCurrent() - sessionStartTime),
+            "session": sid,
+            "ts": max(0, CFAbsoluteTimeGetCurrent() - startTime),
             "data": data,
         ]
         guard let encoded = try? JSONSerialization.data(withJSONObject: envelope),
               let text = String(data: encoded, encoding: .utf8) else {
             return
         }
-        ws.send(.string(text)) { _ in }
+        ws.send(.string(text)) { [weak self] error in
+            if let error {
+                self?.scheduleReconnect(for: ws, reason: error.localizedDescription)
+            }
+        }
     }
 
     public static func parseInkInstruction(from data: [String: Any]) -> InkDrawInstruction? {
@@ -509,12 +580,18 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
             selectableWakeModel = d["selectable_wake_model"] as? Bool ?? false
             editableWakeWord = d["editable_wake_word"] as? Bool ?? false
             supportsWake = d["wake_supported"] as? Bool ?? false
-            sessionId = (d["session"] as? String) ?? ""
+            let sid = (d["session"] as? String) ?? ""
+            let shouldStartLive = stateLock.withLock { () -> Bool in
+                sessionId = sid
+                return !isStopped && wantLive
+            }
             notifyMain { $0.sessionDidChangeConnection(.connected, detail: d["provider"] as? String) }
             Task { await screenCapture.start(includeOwnWindows: includeOwnWindows) }
-            if wantLive {
+            if shouldStartLive {
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.isStopped, self.wantLive else { return }
+                    guard let self else { return }
+                    let active = self.stateLock.withLock { !self.isStopped && self.wantLive }
+                    guard active else { return }
                     self.setLive(true)
                 }
             }

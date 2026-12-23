@@ -129,9 +129,10 @@ struct FloatingCompanionView: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(
             GeometryReader { geo in
+                let measured = ceil(geo.size.height)
                 Color.clear
-                    .onAppear { onHeightChange(geo.size.height) }
-                    .onChange(of: geo.size.height) { _, h in onHeightChange(h) }
+                    .onAppear { onHeightChange(measured) }
+                    .onChange(of: measured) { _, h in onHeightChange(h) }
             }
         )
     }
@@ -481,7 +482,6 @@ struct FloatingCompanionView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(width: barWidth)
-        .fixedSize(horizontal: false, vertical: true)
         .background {
             ZStack {
                 FloatingBarDragArea(onDragEnded: onBarDragEnded)

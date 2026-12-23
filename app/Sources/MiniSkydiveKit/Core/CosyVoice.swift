@@ -212,9 +212,23 @@ public struct CosyVoice {
         let playback = output.begin(isPrompt: isPrompt, pitch: pitch, rate: rate)
         let engine = output.engine
         let player = output.player
+        var completedCleanly = false
         defer {
             timeout.cancel()
-            socket.cancel()
+            if completedCleanly {
+                // Server closes `/v1/local-speech` right after sending `done`; avoid racing a hard
+                // cancel against the peer's close frame, which logs `Socket is not connected` writes.
+                if socket.state == .running {
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        if socket.state == .running {
+                            socket.cancel(with: .normalClosure, reason: nil)
+                        }
+                    }
+                }
+            } else {
+                socket.cancel(with: .goingAway, reason: nil)
+            }
             output.finish(playback)
         }
         func schedule(_ data: Data) async throws {
@@ -235,8 +249,9 @@ public struct CosyVoice {
             try await exchange(socket) { data in
                 if let ready = playback.push(data) { try await schedule(ready) }
             }
+            completedCleanly = true
         } onCancel: {
-            socket.cancel()
+            socket.cancel(with: .goingAway, reason: nil)
         }
         timeout.cancel()
         try Task.checkCancellation()
