@@ -134,8 +134,6 @@ struct FloatingCompanionView: View {
                     .onChange(of: geo.size.height) { _, h in onHeightChange(h) }
             }
         )
-        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: drawer)
-        .animation(.spring(response: 0.24, dampingFraction: 0.86), value: vm.bubble?.id)
     }
 
     // MARK: - Phase Badge Info

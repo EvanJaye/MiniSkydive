@@ -26,7 +26,7 @@ final class MiniSkydiveViewModel: ObservableObject {
     @Published var phase: AgentPhase = .idle
     @Published var phaseLabel: String = "Listening"
     @Published var phaseDetail: String? = nil
-    private let speech = WakeSpeech()
+    let speech = WakeSpeech()
     @Published private(set) var wakeWord = UserDefaults.standard.string(forKey: "ms.wakeWord") ?? SkydiveSessionClient.defaultWakeWord
     @Published var wakeWordDraft = ""
     @Published private(set) var savingWakeWord = false
@@ -435,7 +435,7 @@ final class MiniSkydiveViewModel: ObservableObject {
                 self.defaults.set(updated.asrModel, forKey: "ms.saved.asrModel")
                 self.configBanner = "Saved & applied"
             case .failure(let err):
-                self.configBanner = "Save failed: \(err.localizedDescription)"
+                self.configBanner = "Backend save failed: \(err.localizedDescription)"
             }
         }
     }
@@ -792,34 +792,118 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
 
 /// Only open the command window after the matching wake prompt finishes.
 @MainActor
-private final class WakeSpeech: NSObject, AVSpeechSynthesizerDelegate {
+final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    private static let keyAccount = "cosyvoice_api_key"
+    @Published var cloud = UserDefaults.standard.bool(forKey: "ms.cosy.enabled")
+    @Published var model = UserDefaults.standard.string(forKey: "ms.cosy.model") ?? CosyVoice().model
+    @Published var voice = UserDefaults.standard.string(forKey: "ms.cosy.voice") ?? CosyVoice().voice
+    @Published var workspace = UserDefaults.standard.string(forKey: "ms.cosy.workspace") ?? ""
+    @Published var keyInput = ""
+    @Published private(set) var hasSavedKey = KeychainStore.load(account: WakeSpeech.keyAccount) != nil
+
+    func applySettings() {
+        let defaults = UserDefaults.standard
+        defaults.set(cloud, forKey: "ms.cosy.enabled")
+        defaults.set(model, forKey: "ms.cosy.model")
+        defaults.set(voice, forKey: "ms.cosy.voice")
+        defaults.set(workspace, forKey: "ms.cosy.workspace")
+        if !keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            KeychainStore.save(account: Self.keyAccount, secret: keyInput)
+            hasSavedKey = KeychainStore.load(account: Self.keyAccount) != nil
+        }
+        keyInput = ""
+        error = nil
+    }
+
+    func clearKey() {
+        KeychainStore.delete(account: Self.keyAccount)
+        hasSavedKey = false
+        keyInput = ""
+        error = nil
+    }
+
+    func preview() {
+        guard !busy else { return }
+        queue.append(("你好，我是 MiniSkydive，很高兴为你服务。", nil))
+        playNext(preview: true)
+    }
+
+    @Published private(set) var error: String?
+    @Published private(set) var busy = false
     private let synth = AVSpeechSynthesizer()
-    private var prompt: AVSpeechUtterance?
-    private var completion: (() -> Void)?
+    private var current: AVSpeechUtterance?
+    private var task: Task<Void, Never>?
+    private var queue: [(text: String, completion: (() -> Void)?)] = []
 
     func speak(_ text: String, completion: (() -> Void)? = nil) {
+        queue.append((text, completion))
+        if !busy { playNext() }
+    }
+
+    private func playNext(preview: Bool = false) {
+        guard let item = queue.first else { busy = false; return }
+        busy = true
+        error = nil
+        let defaults = UserDefaults.standard
+        let useCloud = preview ? cloud : defaults.bool(forKey: "ms.cosy.enabled")
+        guard useCloud else { playLocal(item.text); return }
+        let env = ProcessInfo.processInfo.environment
+        let secret = [preview ? keyInput : nil, KeychainStore.load(account: Self.keyAccount), env["COSYVOICE_API_KEY"], env["DASHSCOPE_API_KEY"]]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        guard let secret else {
+            error = "缺少百炼 API Key，已使用系统语音。"
+            playLocal(item.text)
+            return
+        }
+        let model = preview ? self.model : defaults.string(forKey: "ms.cosy.model") ?? CosyVoice().model
+        let voice = preview ? self.voice : defaults.string(forKey: "ms.cosy.voice") ?? CosyVoice().voice
+        let workspace = preview ? self.workspace : defaults.string(forKey: "ms.cosy.workspace") ?? ""
+        let channel = CosyVoice(model: model.trimmingCharacters(in: .whitespacesAndNewlines),
+                                voice: voice.trimmingCharacters(in: .whitespacesAndNewlines))
+        let space = workspace.isEmpty ? env["DASHSCOPE_WORKSPACE"] ?? "" : workspace
+        task = Task {
+            do {
+                try await channel.play(item.text, key: secret, workspace: space, isPrompt: item.completion != nil)
+                guard !Task.isCancelled else { return }
+                finish()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = "CosyVoice：\(error.localizedDescription)。已使用系统语音。"
+                playLocal(item.text)
+            }
+        }
+    }
+
+    private func playLocal(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        if let completion {
-            self.prompt = utterance
-            self.completion = completion
-        }
+        current = utterance
         synth.delegate = self
         synth.speak(utterance)
     }
 
+    private func finish() {
+        current = nil
+        task = nil
+        let item = queue.removeFirst()
+        item.completion?()
+        playNext()
+    }
+
     func stop() {
-        completion = nil
-        prompt = nil
+        task?.cancel()
+        task = nil
+        queue.removeAll()
+        busy = false
+        current = nil
         synth.stopSpeaking(at: .immediate)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
-            guard self.prompt === utterance else { return }
-            self.prompt = nil
-            self.completion?()
-            self.completion = nil
+            guard self.current === utterance else { return }
+            self.finish()
         }
     }
 }

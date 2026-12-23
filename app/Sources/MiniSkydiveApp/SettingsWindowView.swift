@@ -115,6 +115,8 @@ struct SettingsWindowView: View {
                 }
             }
 
+            SpeechSettings(speech: vm.speech)
+
             Section {
                 HStack {
                     if let banner = vm.configBanner {
@@ -123,6 +125,7 @@ struct SettingsWindowView: View {
                     }
                     Spacer()
                     Button(vm.isSavingConfig ? "Applying…" : "Save & Apply") {
+                        vm.speech.applySettings()
                         vm.applyConfig()
                     }
                     .buttonStyle(.borderedProminent)
@@ -336,5 +339,46 @@ private struct ShortcutSettings: View {
             .accessibilityValue(monitor.label(action))
         }
         .padding(.vertical, 3)
+    }
+}
+
+private struct SpeechSettings: View {
+    @ObservedObject var speech: WakeSpeech
+
+    var body: some View {
+        Section("Speech Synthesis (Wake)") {
+            Picker("Engine", selection: $speech.cloud) {
+                Text("macOS").tag(false)
+                Text("Aliyun CosyVoice").tag(true)
+            }
+            .pickerStyle(.segmented)
+
+            if speech.cloud {
+                TextField("TTS Model", text: $speech.model)
+                    .font(.system(.body, design: .monospaced))
+                TextField("Voice ID", text: $speech.voice)
+                    .font(.system(.body, design: .monospaced))
+                TextField("Workspace ID (optional)", text: $speech.workspace)
+                    .font(.system(.body, design: .monospaced))
+                HStack {
+                    SecureField(speech.hasSavedKey ? "Saved (enter to replace)" : "API Key",
+                                text: $speech.keyInput)
+                        .font(.system(.body, design: .monospaced))
+                    if speech.hasSavedKey {
+                        Button("Clear") { speech.clearKey() }
+                    }
+                }
+                Text("Preview and Wake text are sent to Aliyun (Beijing) for duplex streaming.")
+                    .font(.callout).foregroundStyle(.secondary)
+                if let error = speech.error {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+            } else {
+                Text("On-device speech synthesis — works offline with no API key required.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Button("Preview") { speech.preview() }
+                .disabled(speech.busy)
+        }
     }
 }

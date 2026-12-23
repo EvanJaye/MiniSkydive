@@ -120,7 +120,11 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 
 在 **Settings → API & Model** 选择 HTTP VLM，然后在 **General → Voice mode** 选择 **Wake**。唤醒词默认为「你好贾维斯」，可输入 2～12 个汉字，点击「保存」后立即生效并在本机保留。要恢复原词，点击「恢复默认」再保存。悬浮条显示 WAKE 后，说出当前唤醒词，等「我在」播完再说一条完整指令。6 秒内没有开始说话会回到待机。说话中停顿约 1 秒会结束本次指令，最长 60 秒。
 
-待机和任务执行期间只检测唤醒词，普通谈话不会提交到 ASR，也不会启动主动屏幕观察。执行中再次唤醒会暂停后续操作，可说「停止」或「继续」，其他有效指令会替换当前任务。每次新指令都需重新唤醒。客户端会用系统语音读出回复。点击悬浮条的语音按钮可暂停，切回 Live 可恢复连续交互。
+待机和任务执行期间只检测唤醒词，普通谈话不会提交到 ASR，也不会启动主动屏幕观察。执行中再次唤醒会暂停后续操作，可说「停止」或「继续」，其他有效指令会替换当前任务。每次新指令都需重新唤醒。客户端默认用系统语音读出回复。点击悬浮条的语音按钮可暂停，切回 Live 可恢复连续交互。
+
+在 **Settings → API & Model → Speech Synthesis (Wake)** 可选择 **Aliyun CosyVoice**。填写北京节点的百炼 API Key 和可选的业务空间 ID，点击「Preview」试听，再点击「Save & Apply」保存。默认模型为 `cosyvoice-v3-flash`，音色为 `longanyang`。切换模型时请一并填写匹配的音色 ID。密钥保存在应用本地凭据文件中，留空时依次读取应用进程的 `COSYVOICE_API_KEY` 和 `DASHSCOPE_API_KEY`。
+
+启用后，客户端将试听文本、唤醒提示和回复文本发送至百炼，边接收边播放 PCM 音频。云端合成失败时会自动使用系统语音，错误信息显示在渠道设置中。Live 模式的语音链路保持原样。
 
 源码运行时第一次启用会下载 [Zipformer KWS](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html) 到 `~/.cache/miniskydive`。在 `config.toml` 的 `[vad]` 下可设置 `kws_threshold`（默认 0.25，越大越严格）。音频通过客户端配置的 WebSocket 传给后端，请使用本机后端进行本地唤醒检测。
 

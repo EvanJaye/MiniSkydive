@@ -116,6 +116,12 @@ We evaluate **MiniSkydive** across three core capabilities required for live hum
 
 <br />
 
+## macOS Wake speech synthesis
+
+Wake uses the macOS system voice by default. In **Settings → API & Model → Speech Synthesis (Wake)**, select **Aliyun CosyVoice**, enter a Beijing Bailian API key and optional workspace ID, click **Preview** to try the draft, then **Save & Apply** to use it. The default model and voice are `cosyvoice-v3-flash` and `longanyang`. The app stores the key in its local credentials file. A blank field uses `COSYVOICE_API_KEY` or `DASHSCOPE_API_KEY` from the app environment.
+
+With CosyVoice selected, the app sends preview text, wake prompts and replies to Alibaba Cloud and plays incoming PCM audio over a duplex WebSocket. Synthesis errors appear in settings and trigger local speech fallback. Live mode is unchanged.
+
 ## Open API Configuration (URL, Model &amp; Token)
 
 Bring **any OpenAI-compatible HTTP Vision LLM**, **OpenAI Realtime WebSocket API**, or **Google Gemini Live WebSocket API**, plus toggleable **Virtual AI Cursor** (`↖ AI` pointer glide indicator). Configure your **Protocol Mode**, **URL**, **Model**, and **API Token** in whichever way fits your workflow:
