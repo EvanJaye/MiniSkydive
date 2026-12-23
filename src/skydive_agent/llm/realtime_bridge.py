@@ -237,7 +237,7 @@ class RealtimeSessionBridge:
         action_executor: Callable[[ActionCommand, ScreenFrame | None], Awaitable[ActionResult]],
         event_emitter: Callable[..., Awaitable[None]],
         label_setter: Callable[[str, str | None], Awaitable[None]],
-        on_task_open: Callable[[str], Awaitable[None]],
+        on_task_open: Callable[[str, str], Awaitable[None]],
         on_task_close: Callable[[str, str], Awaitable[None]],
         pcm24_to_16k: Callable[[bytes], bytes],
     ) -> None:
@@ -476,7 +476,7 @@ class RealtimeSessionBridge:
         await self.cancel_current(reason="superseded_by_new_input")
         self._reset_turn_state(reset_steps=True)
         self._active_turn_opened_task = True
-        await self._open_task(goal)
+        await self._open_task(goal, "text")
         await self._set_label("Working", "Action")
 
         frame = self._get_latest_frame()
@@ -560,7 +560,7 @@ class RealtimeSessionBridge:
 
             if not self._active_turn_opened_task and verb != "noop":
                 self._active_turn_opened_task = True
-                await self._open_task("Realtime voice command")
+                await self._open_task("Realtime voice command", "voice")
 
             frame = self._get_latest_frame()
             mapped_cmd = _convert_norm1000_cmd_to_session_space(parsed, frame, self._get_coord_space())
@@ -722,7 +722,7 @@ class RealtimeSessionBridge:
                     await self._emit("live.transcript", role="user", text=tr, final=True)
                     if not self._active_turn_opened_task:
                         self._active_turn_opened_task = True
-                        await self._open_task(tr)
+                        await self._open_task(tr, "voice")
             elif etype in ("response.text.delta", "response.output_text.delta", "response.audio_transcript.delta"):
                 delta = str(ev.get("delta") or "")
                 self._enqueue_text_delta(delta)

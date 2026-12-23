@@ -44,6 +44,13 @@ final class MiniSkydiveViewModel: ObservableObject {
         session.updateWakeWord(word)
     }
 
+    @Published var readVoiceReplies = UserDefaults.standard.object(forKey: "ms.readVoiceReplies") as? Bool ?? true {
+        didSet { defaults.set(readVoiceReplies, forKey: "ms.readVoiceReplies") }
+    }
+    @Published var readTextReplies = UserDefaults.standard.bool(forKey: "ms.readTextReplies") {
+        didSet { defaults.set(readTextReplies, forKey: "ms.readTextReplies") }
+    }
+
     @Published var wakeMode = UserDefaults.standard.bool(forKey: "ms.wakeMode") {
         didSet {
             defaults.set(wakeMode, forKey: "ms.wakeMode")
@@ -152,6 +159,9 @@ final class MiniSkydiveViewModel: ObservableObject {
         let url = URL(string: savedWS) ?? URL(string: MiniSkydiveConstants.defaultBrainWSURL)!
         self.session = SkydiveSessionClient(wsURL: url)
         self.session.delegate = self
+        speech.playbackChanged = { [weak mic = session.micCapture] playing in
+            mic?.setSpeechPlaying(playing)
+        }
         self.session.wakeMode = wakeMode
         self.session.wakeWord = wakeWord
         self.wakeWordDraft = wakeWord
@@ -458,6 +468,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draftText = ""
+        speech.stop()
         session.sendText(text)
     }
 
@@ -476,6 +487,7 @@ final class MiniSkydiveViewModel: ObservableObject {
     }
 
     func rerunTask(_ task: TaskRecord) {
+        speech.stop()
         session.sendTaskAction("task.activate", taskId: task.id)
     }
 
@@ -680,11 +692,14 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
     nonisolated func sessionDidUpdateVoiceActivity(speaking: Bool) {
         Task { @MainActor in
             self.isSpeaking = speaking
+            if speaking && self.speech.busy { self.speech.stop() }
         }
     }
 
     nonisolated func sessionDidReceiveTranscript(_ text: String, final: Bool) {
         Task { @MainActor in
+            // Some realtime providers only report transcripts, without a speech-start event.
+            if self.speech.busy { self.speech.stop() }
             let useCaption = self.routeRepliesToCaptions && text.count <= 140
             if useCaption {
                 self.overlay.showCaption(text, ttlMs: final ? 4500 : nil, isTranscript: true)
@@ -718,9 +733,12 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
         }
     }
 
-    nonisolated func sessionDidReceiveReply(_ text: String) {
+    nonisolated func sessionDidReceiveReply(_ text: String, source: ReplySource) {
         Task { @MainActor in
-            if self.wakeMode && self.liveEnabled { self.speech.speak(text) }
+            if !self.isSpeaking && source.shouldRead(voice: self.readVoiceReplies,
+                                                     text: self.readTextReplies, live: self.liveEnabled) {
+                self.speech.speak(text)
+            }
             let useCaption = self.routeRepliesToCaptions && text.count <= 180
             if useCaption {
                 self.overlay.showCaption(text, ttlMs: 8000, isTranscript: false)
@@ -829,6 +847,10 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     }
 
     @Published private(set) var error: String?
+    var playbackChanged: ((Bool) -> Void)?
+    private var playing = false {
+        didSet { if oldValue != playing { playbackChanged?(playing) } }
+    }
     @Published private(set) var busy = false
     private let synth = AVSpeechSynthesizer()
     private var current: AVSpeechUtterance?
@@ -864,7 +886,9 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         let space = workspace.isEmpty ? env["DASHSCOPE_WORKSPACE"] ?? "" : workspace
         task = Task {
             do {
-                try await channel.play(item.text, key: secret, workspace: space, isPrompt: item.completion != nil)
+                try await channel.play(item.text, key: secret, workspace: space, isPrompt: item.completion != nil) {
+                    self.playing = true
+                }
                 guard !Task.isCancelled else { return }
                 finish()
             } catch {
@@ -880,10 +904,12 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
         current = utterance
         synth.delegate = self
+        playing = true
         synth.speak(utterance)
     }
 
     private func finish() {
+        playing = false
         current = nil
         task = nil
         let item = queue.removeFirst()
@@ -898,6 +924,15 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         busy = false
         current = nil
         synth.stopSpeaking(at: .immediate)
+        playing = false
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        // Release the raw-mic gate after system audio interruptions too.
+        Task { @MainActor in
+            guard self.current === utterance else { return }
+            self.finish()
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

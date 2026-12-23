@@ -174,6 +174,7 @@ def test_wake_feedback_and_direct_reply(tmp_path):
             await rt._active_task
             assert w.feedback is None
         events = [json.loads(c.args[0]) for c in session.ws.send_text.call_args_list]
+        assert all(e["data"]["input_source"] == "voice" for e in events if e["type"] == "say")
         assert [e["data"]["text"] for e in events if e["type"] == "say"] == ["我是 MiniSkydive。"] * 2
         assert sum(e["data"].get("detail") == "Thinking" for e in events) == 1
         session._disable_wake()

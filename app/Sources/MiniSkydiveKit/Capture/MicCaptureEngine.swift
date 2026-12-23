@@ -14,6 +14,20 @@ public final class MicCaptureEngine {
     public private(set) var voiceProcessingActive: Bool = false
     public private(set) var isDeliveringZeroSilence: Bool = false
 
+    // Keep full duplex with VoiceProcessingIO. On raw input, block speaker output and its tail.
+    private let playbackLock = NSLock()
+    private var quietUntil: TimeInterval = 0
+
+    public func setSpeechPlaying(_ playing: Bool) {
+        playbackLock.withLock {
+            quietUntil = playing ? .infinity : ProcessInfo.processInfo.systemUptime + 0.25
+        }
+    }
+
+    var suppressPlaybackEcho: Bool {
+        !voiceProcessingActive && playbackLock.withLock { ProcessInfo.processInfo.systemUptime < quietUntil }
+    }
+
     private var engine = AVAudioEngine()
     private let targetFormat: AVAudioFormat
     private var converter: AVAudioConverter?
@@ -285,7 +299,7 @@ public final class MicCaptureEngine {
     }
 
     private func processInputBuffer(_ inputBuffer: AVAudioPCMBuffer) {
-        guard !isMuted else {
+        guard !isMuted, !suppressPlaybackEcho else {
             onPCMChunk?(Data(), 0)
             return
         }

@@ -2,6 +2,18 @@ import AppKit
 import CoreGraphics
 import Foundation
 
+public enum ReplySource: String {
+    case voice, text, other
+
+    public func shouldRead(voice: Bool, text: Bool, live: Bool) -> Bool {
+        switch self {
+        case .voice: return voice && live
+        case .text: return text
+        case .other: return false
+        }
+    }
+}
+
 /// Callbacks delivered on the main queue from `SkydiveSessionClient`.
 public protocol SkydiveSessionDelegate: AnyObject {
     func sessionDidChangeConnection(_ status: ConnectionStatus, detail: String?)
@@ -11,7 +23,7 @@ public protocol SkydiveSessionDelegate: AnyObject {
     func sessionDidReceiveTranscript(_ text: String, final: Bool)
     func sessionDidUpdateWakeWord(_ word: String?, error: String?)
     func sessionDidWake(_ text: String, token: String)
-    func sessionDidReceiveReply(_ text: String)
+    func sessionDidReceiveReply(_ text: String, source: ReplySource)
     func sessionDidReceiveInk(_ instruction: InkDrawInstruction)
     func sessionDidUpdateTask(_ task: TaskRecord)
     func sessionDidExecuteClick(atDisplayPoint point: CGPoint)
@@ -546,7 +558,8 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         case "say":
             let text = (d["text"] as? String) ?? ""
             if !text.isEmpty {
-                notifyMain { $0.sessionDidReceiveReply(text) }
+                let source = ReplySource(rawValue: d["input_source"] as? String ?? "") ?? .other
+                notifyMain { $0.sessionDidReceiveReply(text, source: source) }
             }
 
         case "ink.draw":

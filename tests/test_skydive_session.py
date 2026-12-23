@@ -250,6 +250,7 @@ def test_assistant_popup_say_reply_without_gui_clicks(tmp_path):
                 ev = ws.receive_json()
                 if ev["type"] == "say":
                     said_texts.append(ev["data"]["text"])
+                    assert ev["data"]["input_source"] == "text"
                 if ev["type"] == "computer.commands":
                     for c in ev["data"]["cmds"]:
                         gui_cmds.append(c["line"])

@@ -12,7 +12,7 @@ public struct CosyVoice {
         self.voice = voice
     }
 
-    public func play(_ text: String, key: String, workspace: String, isPrompt: Bool) async throws {
+    public func play(_ text: String, key: String, workspace: String, isPrompt: Bool, onPlayback: () -> Void = {}) async throws {
         var request = URLRequest(url: URL(string: "wss://dashscope.aliyuncs.com/api-ws/v1/inference")!)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         if !workspace.isEmpty {
@@ -51,7 +51,10 @@ public struct CosyVoice {
                 }
                 if !engine.isRunning { try engine.start() }
                 player.scheduleBuffer(buffer)
-                if !player.isPlaying { player.play() }
+                if !player.isPlaying {
+                    onPlayback()
+                    player.play()
+                }
             }
         } onCancel: {
             socket.cancel()

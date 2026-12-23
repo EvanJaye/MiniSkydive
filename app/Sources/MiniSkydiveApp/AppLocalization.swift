@@ -130,6 +130,9 @@ struct AppLocalizer: Equatable {
         "Interface language": "界面语言",
         "System": "跟随系统",
         "Changes take effect immediately.": "更改立即生效。",
+        "Voice Output": "语音输出",
+        "Read replies to voice input": "自动朗读语音交互回复",
+        "Read replies to typed input": "自动朗读文本交互回复",
         "Voice interaction": "语音交互",
         "Voice mode": "语音模式",
         "Live": "实时",
@@ -198,13 +201,13 @@ struct AppLocalizer: Equatable {
         "%@ is unavailable. Choose another shortcut.": "%@ 不可用，请选择其他快捷键。",
         "Cannot register %@. Previous shortcuts kept.": "无法注册 %@，已保留原快捷键。",
 
-        // Speech Synthesis (Wake)
-        "Speech Synthesis (Wake)": "语音合成（唤醒）",
+        // Speech Synthesis
+        "Speech Synthesis": "语音合成",
         "Aliyun CosyVoice": "阿里云 CosyVoice",
         "TTS Model": "TTS 模型",
         "Voice ID": "音色 ID",
         "Workspace ID (optional)": "Workspace ID（可选）",
-        "Preview and Wake text are sent to Aliyun (Beijing) for duplex streaming.": "试听和唤醒文本会发送到阿里云（北京）进行双向流式合成。",
+        "Preview text, wake prompts and spoken replies are sent to Aliyun (Beijing) for duplex streaming.": "试听文本、唤醒提示和朗读的回复会发送到阿里云（北京）进行双向流式合成。",
         "On-device speech synthesis — works offline with no API key required.": "设备端语音合成 — 可离线使用，无需 API Key。",
         "Preview": "试听",
         "Enter 2–12 Chinese characters with no spaces or punctuation.": "请输入 2～12 个汉字，不含空格或标点。",

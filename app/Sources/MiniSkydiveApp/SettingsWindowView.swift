@@ -202,6 +202,10 @@ struct SettingsWindowView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Section(l10n.text("Voice Output")) {
+                Toggle(l10n.text("Read replies to voice input"), isOn: $vm.readVoiceReplies)
+                Toggle(l10n.text("Read replies to typed input"), isOn: $vm.readTextReplies)
+            }
             Section(l10n.text("Runtime Connection")) {
                 TextField(l10n.text("Backend WebSocket URL"), text: $vm.brainWSURL)
                     .font(.system(.body, design: .monospaced))
@@ -401,7 +405,7 @@ private struct SpeechSettings: View {
     @Environment(\.appLocalizer) private var l10n
 
     var body: some View {
-        Section(l10n.text("Speech Synthesis (Wake)")) {
+        Section(l10n.text("Speech Synthesis")) {
             Picker(l10n.text("Engine"), selection: $speech.cloud) {
                 Text("macOS").tag(false)
                 Text(l10n.text("Aliyun CosyVoice")).tag(true)
@@ -423,7 +427,7 @@ private struct SpeechSettings: View {
                         Button(l10n.text("Clear")) { speech.clearKey() }
                     }
                 }
-                Text(l10n.text("Preview and Wake text are sent to Aliyun (Beijing) for duplex streaming."))
+                Text(l10n.text("Preview text, wake prompts and spoken replies are sent to Aliyun (Beijing) for duplex streaming."))
                     .font(.callout).foregroundStyle(.secondary)
                 if let error = speech.error {
                     Text(l10n.speechError(error)).font(.caption).foregroundStyle(.red)

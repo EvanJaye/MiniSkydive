@@ -116,11 +116,15 @@ We evaluate **MiniSkydive** across three core capabilities required for live hum
 
 <br />
 
-## macOS Wake speech synthesis
+## macOS speech synthesis
 
-Wake uses the macOS system voice by default. In **Settings → API & Model → Speech Synthesis (Wake)**, select **Aliyun CosyVoice**, enter a Beijing Bailian API key and optional workspace ID, click **Preview** to try the draft, then **Save & Apply** to use it. The default model and voice are `cosyvoice-v3-flash` and `longanyang`. The app stores the key in its local credentials file. A blank field uses `COSYVOICE_API_KEY` or `DASHSCOPE_API_KEY` from the app environment.
+In **Settings → General → Voice Output**, automatic reading defaults to on for Live and Wake voice replies and off for typed replies. The Wake prompt still plays when automatic reading is off. Restart the updated backend to enable reply source tags. Untagged replies stay silent.
 
-With CosyVoice selected, the app sends preview text, wake prompts and replies to Alibaba Cloud and plays incoming PCM audio over a duplex WebSocket. Synthesis errors appear in settings and trigger local speech fallback. Live mode is unchanged.
+New voice input, waking again, sending text or stopping a task interrupts playback. If system echo cancellation is unavailable, microphone input is blocked during playback and for 250 ms afterward. Use text or stop to interrupt in that case.
+
+The default voice is the macOS system voice. In **Settings → API & Model → Speech Synthesis**, select **Aliyun CosyVoice**, enter a Beijing Bailian API key and optional workspace ID, click **Preview** to try the draft, then **Save & Apply** to use it. The default model and voice are `cosyvoice-v3-flash` and `longanyang`. The app stores the key in its local credentials file. A blank field uses `COSYVOICE_API_KEY` or `DASHSCOPE_API_KEY` from the app environment.
+
+With CosyVoice selected, the app sends preview text, wake prompts and replies to Alibaba Cloud and plays incoming PCM audio over a duplex WebSocket. Synthesis errors appear in settings and trigger local speech fallback.
 
 The Settings window is bilingual: choose **System**, **简体中文**, or **English** under **Settings → General → Interface language**. The change applies immediately and is remembered across launches.
 

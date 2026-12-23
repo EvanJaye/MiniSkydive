@@ -308,6 +308,10 @@ def test_openai_realtime_websocket_bridge_voice_and_multistep_gui(tmp_path):
                         saw_voice_transcript = True
                     elif ev["type"] == "say" and "OpenAI Realtime 已连接" in ev["data"]["text"]:
                         saw_voice_reply = True
+                        assert ev["data"]["input_source"] == "voice"
+                    elif ev["type"] == "computer.commands":
+                        results = [{"cmd_id": cmd["cmd_id"], "ok": True} for cmd in ev["data"]["cmds"]]
+                        ws.send_json({"type": "computer.command.results", "data": {"results": results}})
                     elif ev["type"] == "task.outcome" and ev["data"]["outcome"] == "completed" and saw_voice_reply:
                         break
                 assert saw_voice_transcript and saw_voice_reply
@@ -336,6 +340,7 @@ def test_openai_realtime_websocket_bridge_voice_and_multistep_gui(tmp_path):
                         ws.send_bytes(MEDIA_HEADER.pack(1, 0.4, 2) + _make_jpeg(800, 500, (80, 120, 160)))
                         ws.send_json({"type": "media.frame.result", "data": {"request_id": ev["data"]["request_id"], "ok": True, "seq": 2}})
                     elif ev["type"] == "say" and "已完成点击确认" in ev["data"]["text"]:
+                        assert ev["data"]["input_source"] == "text"
                         saw_final_say = True
                     elif ev["type"] == "task.outcome" and ev["data"]["outcome"] == "completed" and saw_final_say:
                         break

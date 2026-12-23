@@ -122,9 +122,15 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 
 待机和任务执行期间只检测唤醒词，普通谈话不会提交到 ASR，也不会启动主动屏幕观察。执行中再次唤醒会暂停后续操作，可说「停止」或「继续」，其他有效指令会替换当前任务。每次新指令都需重新唤醒。客户端默认用系统语音读出回复。点击悬浮条的语音按钮可暂停，切回 Live 可恢复连续交互。
 
-在 **Settings → API & Model → Speech Synthesis (Wake)** 可选择 **Aliyun CosyVoice**。填写北京节点的百炼 API Key 和可选的业务空间 ID，点击「Preview」试听，再点击「Save & Apply」保存。默认模型为 `cosyvoice-v3-flash`，音色为 `longanyang`。切换模型时请一并填写匹配的音色 ID。密钥保存在应用本地凭据文件中，留空时依次读取应用进程的 `COSYVOICE_API_KEY` 和 `DASHSCOPE_API_KEY`。
+## macOS 语音输出
 
-启用后，客户端将试听文本、唤醒提示和回复文本发送至百炼，边接收边播放 PCM 音频。云端合成失败时会自动使用系统语音，错误信息显示在渠道设置中。Live 模式的语音链路保持原样。
+在 **设置 → 通用 → 语音输出** 中可分别控制自动朗读。Live 和 Wake 的语音回复默认朗读，键盘输入的回复默认静音。关闭自动朗读后，唤醒提示「我在」仍会播放。请重启更新后的后端以启用回复来源标记，未标记的回复只显示文字。
+
+Live 下开口说话、Wake 下再次唤醒、发送文字或停止任务均可打断朗读。系统回声消除不可用时，播放期间及结束后 250 毫秒内会屏蔽麦克风输入，此时可通过发送文字或停止任务打断。
+
+在 **Settings → API & Model → Speech Synthesis** 可选择 **Aliyun CosyVoice**。填写北京节点的百炼 API Key 和可选的业务空间 ID，点击「Preview」试听，再点击「Save & Apply」保存。默认模型为 `cosyvoice-v3-flash`，音色为 `longanyang`。切换模型时请一并填写匹配的音色 ID。密钥保存在应用本地凭据文件中，留空时依次读取应用进程的 `COSYVOICE_API_KEY` 和 `DASHSCOPE_API_KEY`。
+
+启用后，客户端将试听文本、唤醒提示和回复文本发送至百炼，边接收边播放 PCM 音频。云端合成失败时会自动使用系统语音，错误信息显示在渠道设置中。
 
 设置窗口支持中英双语：在 **Settings → General → Interface language** 中可选择 **跟随系统**、**简体中文** 或 **English**，切换后设置界面文案立即生效并跨启动保存。
 

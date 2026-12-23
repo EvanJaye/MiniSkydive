@@ -357,7 +357,7 @@ class _SkydiveWireExecutor:
         if verb == "open_app":
             app_name = str(cmd.args.get("text", "")).strip()
             print(f"[APP] open_app {app_name}", flush=True)
-            await self._session.emit("say", text=f"Opening {app_name}")
+            await self._session.emit("say", text=f"Opening {app_name}", input_source="system")
             if self._session.mode == "dry-run":
                 return ActionResult(command=cmd, ok=True, elapsed_ms=(time.perf_counter() - t0) * 1000.0, simulated=True)
             res = await self._local_executor().execute(cmd, frame)
@@ -368,7 +368,7 @@ class _SkydiveWireExecutor:
         if verb == "open_url":
             url = str(cmd.args.get("text", "")).strip()
             print(f"[URL] open_url {url}", flush=True)
-            await self._session.emit("say", text=f"Opening {url[:60]}")
+            await self._session.emit("say", text=f"Opening {url[:60]}", input_source="system")
             if self._session.mode == "dry-run":
                 return ActionResult(command=cmd, ok=True, elapsed_ms=(time.perf_counter() - t0) * 1000.0, simulated=True)
             res = await self._local_executor().execute(cmd, frame)
@@ -658,12 +658,12 @@ class SkydiveAppSession:
 
     def _ensure_realtime_bridge(self) -> RealtimeSessionBridge:
         if self._realtime is None:
-            async def _open_rt_task(title: str) -> None:
+            async def _open_rt_task(title: str, source: str) -> None:
                 await self._close_active_tasks("stopped", outcome="superseded", reason="superseded_by_new_input")
                 self._task_serial += 1
                 tid = str(self._task_serial)
                 self._active_task_id = tid
-                rec = {"task_id": tid, "title": title[:140], "state": "active", "notes": []}
+                rec = {"task_id": tid, "title": title[:140], "input_source": source, "state": "active", "notes": []}
                 self._tasks[tid] = rec
                 await self.emit("task.updated", **rec)
 
@@ -817,6 +817,9 @@ class SkydiveAppSession:
             self._fresh_frame_futures.pop(req_id, None)
 
     async def emit(self, kind: str, **data: Any) -> None:
+        if kind == "say" and "input_source" not in data:
+            task = self._tasks.get(self._active_task_id or "", {})
+            data["input_source"] = task.get("input_source", "system")
         if kind == "ink.draw":
             is_draw = data.get("shape") != "clear"
             self._has_emitted_ink = is_draw
@@ -1072,7 +1075,7 @@ class SkydiveAppSession:
         self._task_serial += 1
         tid = str(self._task_serial)
         self._active_task_id = tid
-        rec = {"task_id": tid, "title": goal, "state": "active", "notes": []}
+        rec = {"task_id": tid, "title": goal, "input_source": source, "state": "active", "notes": []}
         self._tasks[tid] = rec
         await self.emit("task.updated", **rec)
         await self.set_label("Working", detail="Action")
@@ -1093,14 +1096,14 @@ class SkydiveAppSession:
             or (self.wake and command == self.wake.word)
             or _is_incomplete_partial_prefix(text)
         ):
-            await self.emit("say", text="没听清，请重新唤醒我。")
+            await self.emit("say", text="没听清，请重新唤醒我。", input_source="voice")
             return
         await self.emit("live.transcript", role="user", text=text, final=True)
         if command in {"停止", "停下", "停止任务", "取消任务", "别点了"}:
             await self.runtime.stop_current(reason="voice_stop")
-            await self.emit("say", text="已停止。")
+            await self.emit("say", text="已停止。", input_source="voice")
         elif command in {"继续", "继续执行", "继续任务"} and not self.runtime.is_idle:
-            await self.emit("say", text="好的，继续执行。")
+            await self.emit("say", text="好的，继续执行。", input_source="voice")
         else:
             await self._start_task(text, source="voice", wake_request=True)
 
