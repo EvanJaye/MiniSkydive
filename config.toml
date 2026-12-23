@@ -33,6 +33,11 @@ image_token_estimate = 900
 runs_dir = "runs"
 
 [vad]
+kws_threshold = 0.15
+kws_score = 1.5
+kws_max_active_paths = 8
+kws_num_trailing_blanks = 1
+
 # Runs locally on CPU via Silero ONNX (no GPU needed); only detected speech WAV is sent to ASR
 backend = "silero"  # silero | auto | energy
 sample_rate = 16000

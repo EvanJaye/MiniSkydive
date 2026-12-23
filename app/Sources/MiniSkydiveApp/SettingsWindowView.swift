@@ -180,6 +180,13 @@ struct SettingsWindowView: View {
                 }
                 .pickerStyle(.segmented)
                 if vm.wakeMode {
+                    Picker(l10n.text("Wake model"), selection: $vm.wakeModelDraft) {
+                        Text("Zipformer INT8").tag("int8")
+                        Text("Zipformer FP32").tag("fp32")
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(vm.savingWakeWord)
+                    .onChange(of: vm.wakeModelDraft) { _, _ in vm.wakeWordError = nil }
                     HStack {
                         TextField(l10n.text("Wake word"), text: $vm.wakeWordDraft, prompt: Text(l10n.text("2–12 Chinese characters")))
                             .onSubmit { vm.saveWakeWord() }
@@ -187,13 +194,13 @@ struct SettingsWindowView: View {
                         Button(l10n.text("Restore Default")) { vm.wakeWordDraft = SkydiveSessionClient.defaultWakeWord }
                             .disabled(vm.wakeWordDraft == SkydiveSessionClient.defaultWakeWord)
                         Button(vm.savingWakeWord ? l10n.text("Saving…") : l10n.text("Save")) { vm.saveWakeWord() }
-                            .disabled(vm.wakeWordDraft == vm.wakeWord || vm.connection != .connected)
+                            .disabled((vm.wakeWordDraft == vm.wakeWord && vm.wakeModelDraft == vm.wakeModel) || vm.connection != .connected)
                     }
                     .disabled(vm.savingWakeWord)
                     if let error = vm.wakeWordError {
                         Text(l10n.serverMessage(error)).font(.caption).foregroundStyle(.red)
                     } else if vm.connection != .connected {
-                        Text(l10n.text("Connect to the backend to save the wake word.")).font(.caption).foregroundStyle(.secondary)
+                        Text(l10n.text("Connect to the backend to save wake settings.")).font(.caption).foregroundStyle(.secondary)
                     }
                     Text(l10n.format("Current wake word: “%@”. With HTTP VLM, say your command after hearing “我在” (I'm here). When woken again you can say “停止” (stop) or “继续” (continue).", vm.wakeWord))
                         .font(.caption).foregroundStyle(.secondary)

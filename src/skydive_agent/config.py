@@ -112,7 +112,10 @@ class VADConfig:
     sample_rate: int = 16000
     frame_ms: int = 30
     speech_dbfs: float = -38.0
-    kws_threshold: float = 0.25
+    kws_threshold: float = 0.15
+    kws_score: float = 1.5
+    kws_max_active_paths: int = 8
+    kws_num_trailing_blanks: int = 1
     silero_threshold: float = 0.5
     silero_model_path: str = ""
     start_ms: int = 90

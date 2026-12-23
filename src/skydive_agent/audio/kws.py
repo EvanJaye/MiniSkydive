@@ -5,9 +5,12 @@ from pathlib import Path
 import re
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 import numpy as np
+
+from ..config import VADConfig
 
 MODEL = "sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 ARCHIVE_SHA256 = "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6"
@@ -20,10 +23,19 @@ FILES = {
 }
 
 
-def model_dir() -> Path:
+def model_files(model: str):
+    if model == "int8":
+        return FILES
+    if model == "fp32":
+        return {key: name.replace(".int8.", ".") for key, name in FILES.items()}
+    raise ValueError("不支持的唤醒模型")
+
+
+def model_dir(model: str = "int8") -> Path:
+    files = model_files(model)
     cache = Path.home() / ".cache" / "miniskydive" / MODEL
     for root in (Path.cwd() / "models", *(p / "models" for p in Path(__file__).resolve().parents), cache.parent):
-        if all((root / MODEL / name).is_file() for name in FILES.values()):
+        if all((root / MODEL / name).is_file() for name in files.values()):
             return root / MODEL
 
     cache.mkdir(parents=True, exist_ok=True)
@@ -33,7 +45,7 @@ def model_dir() -> Path:
     if hashlib.sha256(archive).hexdigest() != ARCHIVE_SHA256:
         raise ValueError("Zipformer KWS archive checksum mismatch")
     with tarfile.open(fileobj=BytesIO(archive), mode="r:bz2") as tar:
-        for name in FILES.values():
+        for name in files.values():
             with tar.extractfile(f"{MODEL}/{name}") as src, tempfile.NamedTemporaryFile(dir=cache, delete=False) as tmp:
                 tmp.write(src.read())
             Path(tmp.name).replace(cache / name)
@@ -63,18 +75,25 @@ def keyword_line(word: str, tokens: Path) -> str:
 
 
 class WakeDetector:
-    def __init__(self, threshold: float, word: str):
+    def __init__(self, cfg: VADConfig, word: str, model: str):
         import sherpa_onnx
 
-        root = model_dir()
+        started = time.monotonic()
+        files = model_files(model)
+        root = model_dir(model)
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as keywords:
-            keywords.write(keyword_line(word, root / FILES["tokens"]))
+            keywords.write(keyword_line(word, root / files["tokens"]))
             keywords.flush()
             self.spotter = sherpa_onnx.KeywordSpotter(
-                **{key: str(root / name) for key, name in FILES.items()},
-                keywords_file=keywords.name, keywords_threshold=threshold, num_threads=1,
+                **{key: str(root / name) for key, name in files.items()},
+                keywords_file=keywords.name, keywords_threshold=cfg.kws_threshold, num_threads=1,
+                keywords_score=cfg.kws_score, max_active_paths=cfg.kws_max_active_paths,
+                num_trailing_blanks=cfg.kws_num_trailing_blanks,
             )
         self.reset()
+        print(f"[KWS] loaded model={model} load_ms={(time.monotonic() - started) * 1000:.0f} "
+              f"threshold={cfg.kws_threshold} score={cfg.kws_score} paths={cfg.kws_max_active_paths} "
+              f"blanks={cfg.kws_num_trailing_blanks}", flush=True)
 
     def reset(self):
         self.stream = self.spotter.create_stream()

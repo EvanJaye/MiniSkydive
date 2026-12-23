@@ -21,7 +21,7 @@ public protocol SkydiveSessionDelegate: AnyObject {
     func sessionDidChangeLiveState(_ on: Bool, provider: String?)
     func sessionDidUpdateVoiceActivity(speaking: Bool)
     func sessionDidReceiveTranscript(_ text: String, final: Bool)
-    func sessionDidUpdateWakeWord(_ word: String?, error: String?)
+    func sessionDidUpdateWakeWord(_ word: String?, model: String?, error: String?)
     func sessionDidWake(_ text: String, token: String)
     func sessionDidReceiveReply(_ text: String, source: ReplySource)
     func sessionDidReceiveInk(_ instruction: InkDrawInstruction)
@@ -33,7 +33,7 @@ public protocol SkydiveSessionDelegate: AnyObject {
 }
 
 public extension SkydiveSessionDelegate {
-    func sessionDidUpdateWakeWord(_ word: String?, error: String?) {}
+    func sessionDidUpdateWakeWord(_ word: String?, model: String?, error: String?) {}
     func sessionDidWake(_ text: String, token: String) {}
     func sessionDidMoveVirtualCursor(atDisplayPoint point: CGPoint, verb: String) {}
 }
@@ -54,6 +54,8 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     public var wakeMode = false
     public static let defaultWakeWord = "你好贾维斯"
     public var wakeWord = SkydiveSessionClient.defaultWakeWord
+    public var wakeModel = "int8"
+    private var selectableWakeModel = false
     private var editableWakeWord = false
     private var supportsWake = false
     private var wantLive: Bool = true
@@ -115,7 +117,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     }
 
     public func setLive(_ enabled: Bool) {
-        if enabled && wakeMode && !isStopped && (!supportsWake || (!editableWakeWord && wakeWord != Self.defaultWakeWord)) {
+        if enabled && wakeMode && !isStopped && (!supportsWake || (wakeModel != "int8" && !selectableWakeModel) || (!editableWakeWord && wakeWord != Self.defaultWakeWord)) {
             wantLive = false
             micCapture.isMuted = true
             sendJSON(type: "live.stop", data: [:])
@@ -125,19 +127,19 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         wantLive = enabled
         micCapture.isMuted = !enabled
         if enabled && !isStopped {
-            sendJSON(type: wakeMode ? "wake.start" : "live.start", data: wakeMode ? ["word": wakeWord] : [:])
+            sendJSON(type: wakeMode ? "wake.start" : "live.start", data: wakeMode ? ["word": wakeWord, "model": wakeModel] : [:])
             micCapture.start()
         } else {
             sendJSON(type: "live.stop", data: [:])
         }
     }
 
-    public func updateWakeWord(_ word: String) {
-        guard editableWakeWord else {
-            notifyMain { $0.sessionDidUpdateWakeWord(nil, error: "请重启支持编辑唤醒词的新版后端。") }
+    public func updateWakeWord(_ word: String, model: String) {
+        guard editableWakeWord, model == "int8" || selectableWakeModel else {
+            notifyMain { $0.sessionDidUpdateWakeWord(nil, model: nil, error: "请重启支持唤醒设置的新版后端。") }
             return
         }
-        sendJSON(type: "wake.update", data: ["word": word])
+        sendJSON(type: "wake.update", data: ["word": word, "model": model])
     }
 
     public func wakeReady(_ token: String) {
@@ -502,6 +504,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
 
         switch type {
         case "session.created":
+            selectableWakeModel = d["selectable_wake_model"] as? Bool ?? false
             editableWakeWord = d["editable_wake_word"] as? Bool ?? false
             supportsWake = d["wake_supported"] as? Bool ?? false
             sessionId = (d["session"] as? String) ?? ""
@@ -549,7 +552,8 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         case "wake.updated":
             let word = d["word"] as? String
             let error = d["error"] as? String
-            notifyMain { $0.sessionDidUpdateWakeWord(word, error: error) }
+            let model = d["model"] as? String ?? "int8"
+            notifyMain { $0.sessionDidUpdateWakeWord(word, model: model, error: error) }
 
         case "wake.prompt":
             guard wakeMode, wantLive, let token = d["token"] as? String else { return }

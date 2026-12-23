@@ -113,13 +113,14 @@ fi
 from pathlib import Path
 import shutil
 import sys
-from skydive_agent.audio.kws import FILES, MODEL, model_dir
+from skydive_agent.audio.kws import MODEL, model_dir, model_files
 
-source = model_dir()
 dest = Path(sys.argv[1]) / MODEL
 dest.mkdir(exist_ok=True)
-for name in FILES.values():
-    shutil.copyfile(source / name, dest / name)
+for model in ("int8", "fp32"):
+    source = model_dir(model)
+    for name in model_files(model).values():
+        shutil.copyfile(source / name, dest / name)
 PYTHON
 
 # Strip build-only packages, headers, Tcl/Tk, tests, and non-relocatable CLI script wrappers

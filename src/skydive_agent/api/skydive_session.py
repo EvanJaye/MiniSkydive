@@ -1318,6 +1318,7 @@ class SkydiveAppSession:
                 brain="skydive-agent/0.1",
                 wake_supported=True,
                 editable_wake_word=True,
+                selectable_wake_model=True,
                 provider=f"{self.runtime.cfg.llm.dialect}:{self.runtime.cfg.llm.model}",
                 decider=f"low-think-json({self.runtime.cfg.llm.reflect_reasoning_effort})",
             )
@@ -1392,14 +1393,16 @@ class SkydiveAppSession:
                 await self.emit("wake.updated", error="请等待当前唤醒交互结束后再保存。")
                 return
             try:
-                detector = await asyncio.to_thread(WakeDetector, self.runtime.cfg.vad.kws_threshold, word)
+                model = d.get("model", self.wake.model if self.wake else "int8")
+                detector = await asyncio.to_thread(WakeDetector, self.runtime.cfg.vad, word, model)
             except Exception as exc:
                 await self.emit("wake.updated", error=str(exc))
                 return
             if self.wake:
                 self.wake.detector = detector
                 self.wake.word = word
-            await self.emit("wake.updated", word=word)
+                self.wake.model = model
+            await self.emit("wake.updated", word=word, model=model)
             return
 
         if etype == "wake.ready":
@@ -1427,7 +1430,7 @@ class SkydiveAppSession:
                 return
             if self.runtime._state in ("watching", "early_acting"):
                 await self.runtime.stop_current(reason="wake_start")
-            self.wake = WakeSession(self, d.get("word", DEFAULT_WORD))
+            self.wake = WakeSession(self, d.get("word", DEFAULT_WORD), d.get("model", "int8"))
             await self.set_label("Loading")
             self.wake.job = asyncio.create_task(self.wake.load())
             return

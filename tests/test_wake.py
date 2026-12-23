@@ -1,6 +1,6 @@
 import asyncio
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import numpy as np
 import pytest
@@ -15,10 +15,11 @@ from skydive_agent.llm.client import LLMCallResult
 
 
 class Detector:
-    def __init__(self, threshold, word):
+    def __init__(self, cfg, word, model):
         if not word:
             raise ValueError("empty word")
         self.word = word
+        self.model = model
         self.trigger = False
 
     def reset(self):
@@ -28,7 +29,7 @@ class Detector:
         return self.trigger
 
 
-def test_wake_session(tmp_path, monkeypatch):
+def test_wake_session(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(wake, "WakeDetector", Detector)
     monkeypatch.setattr(skydive_session, "WakeDetector", Detector)
 
@@ -54,7 +55,9 @@ def test_wake_session(tmp_path, monkeypatch):
         await w.job
         assert not session.live_on and w.state == "waiting"
         assert w.detector.word == DEFAULT_WORD
-        await send("wake.update", word="你好小飞")
+        assert w.detector.model == "int8"
+        await send("wake.update", word="你好小飞", model="fp32")
+        assert w.detector.model == "fp32"
         assert w.word == w.detector.word == "你好小飞"
         await send("wake.update", word="")
         assert w.word == w.detector.word == "你好小飞"
@@ -104,18 +107,22 @@ def test_wake_session(tmp_path, monkeypatch):
         await send("wake.ready", token="stale")
         await send("live.stop")
         assert not session.live_on and session.wake is None
-        await send("wake.start", word="你好小飞")
+        await send("wake.start", word="你好小飞", model="fp32")
         await session.wake.job
+        assert session.wake.detector.model == "fp32"
         assert session.wake.detector.word == "你好小飞"
         await send("live.stop")
         await session.runtime.aclose()
         await base.aclose()
 
     asyncio.run(run())
+    logs = capsys.readouterr().out
+    assert "[KWS] hit model=fp32" in logs
+    assert "[KWS] ready hit_to_ready_ms=" in logs
 
 
 def test_wake_load_fails_closed(tmp_path, monkeypatch):
-    def fail(threshold, word):
+    def fail(cfg, word, model):
         raise OSError("missing weights")
 
     monkeypatch.setattr(wake, "WakeDetector", fail)
@@ -207,3 +214,24 @@ def test_wake_confirmation_continues_task(tmp_path):
         assert len(result["steps"]) == 2
 
     asyncio.run(run())
+
+
+def test_wake_parameters(tmp_path, monkeypatch):
+    import sherpa_onnx
+    from skydive_agent.audio import kws
+
+    (tmp_path / "tokens.txt").write_text("x\nīng\nq\nī\nw\nǔ\n")
+    monkeypatch.setattr(kws, "model_dir", lambda model: tmp_path)
+    spotter = Mock()
+    monkeypatch.setattr(sherpa_onnx, "KeywordSpotter", spotter)
+    for model in ("int8", "fp32"):
+        kws.WakeDetector(VADConfig(), "星期五", model)
+        args = spotter.call_args.kwargs
+        assert args["keywords_threshold"] == 0.15
+        assert args["keywords_score"] == 1.5
+        assert args["max_active_paths"] == 8
+        assert args["num_trailing_blanks"] == 1
+        for key in ("encoder", "joiner"):
+            assert (".int8." in args[key]) == (model == "int8")
+    with pytest.raises(ValueError):
+        kws.WakeDetector(VADConfig(), "星期五", "unknown")

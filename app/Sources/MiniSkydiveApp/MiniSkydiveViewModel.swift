@@ -28,6 +28,8 @@ final class MiniSkydiveViewModel: ObservableObject {
     @Published var phaseDetail: String? = nil
     let speech = WakeSpeech()
     @Published private(set) var wakeWord = UserDefaults.standard.string(forKey: "ms.wakeWord") ?? SkydiveSessionClient.defaultWakeWord
+    @Published private(set) var wakeModel = UserDefaults.standard.string(forKey: "ms.wakeModel") ?? "int8"
+    @Published var wakeModelDraft = "int8"
     @Published var wakeWordDraft = ""
     @Published private(set) var savingWakeWord = false
     @Published var wakeWordError: String?
@@ -41,7 +43,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         }
         wakeWordError = nil
         savingWakeWord = true
-        session.updateWakeWord(word)
+        session.updateWakeWord(word, model: wakeModelDraft)
     }
 
     @Published var readVoiceReplies = UserDefaults.standard.object(forKey: "ms.readVoiceReplies") as? Bool ?? true {
@@ -163,6 +165,8 @@ final class MiniSkydiveViewModel: ObservableObject {
             mic?.setSpeechPlaying(playing)
         }
         self.session.wakeMode = wakeMode
+        self.session.wakeModel = wakeModel
+        self.wakeModelDraft = wakeModel
         self.session.wakeWord = wakeWord
         self.wakeWordDraft = wakeWord
 
@@ -711,11 +715,15 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
         }
     }
 
-    nonisolated func sessionDidUpdateWakeWord(_ word: String?, error: String?) {
+    nonisolated func sessionDidUpdateWakeWord(_ word: String?, model: String?, error: String?) {
         Task { @MainActor in
             self.savingWakeWord = false
             self.wakeWordError = error
-            guard let word, error == nil else { return }
+            guard let word, let model, error == nil else { return }
+            self.defaults.set(model, forKey: "ms.wakeModel")
+            self.session.wakeModel = model
+            self.wakeModel = model
+            self.wakeModelDraft = model
             self.defaults.set(word, forKey: "ms.wakeWord")
             self.session.wakeWord = word
             self.wakeWord = word

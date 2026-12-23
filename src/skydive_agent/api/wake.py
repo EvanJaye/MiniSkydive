@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from typing import TYPE_CHECKING
+import time
 import uuid
 
 from ..audio.kws import WakeDetector
@@ -14,7 +15,8 @@ if TYPE_CHECKING:
 
 
 class WakeSession:
-    def __init__(self, session: SkydiveAppSession, word: str):
+    def __init__(self, session: SkydiveAppSession, word: str, model: str = "int8"):
+        self.model = model
         self.word = word
         self.session = session
         self.detector = None
@@ -43,7 +45,7 @@ class WakeSession:
     async def load(self):
         try:
             cfg = self.session.runtime.cfg.vad
-            self.detector = await asyncio.to_thread(WakeDetector, cfg.kws_threshold, self.word)
+            self.detector = await asyncio.to_thread(WakeDetector, cfg, self.word, self.model)
             self.vad = make_vad(replace(cfg, sample_rate=16000, hangover_ms=max(1000, cfg.hangover_ms),
                                         streaming_partial=False))
             await self.standby()
@@ -83,6 +85,7 @@ class WakeSession:
     async def heard_prompt(self, token):
         if self.state != "prompt" or token != self.prompt:
             return
+        print(f"[KWS] ready hit_to_ready_ms={(time.monotonic() - self.hit_at) * 1000:.0f}", flush=True)
         self.state = "listening"
         self.timeout(6)
         await self.session.set_label("Listening")
@@ -90,6 +93,8 @@ class WakeSession:
     async def feed(self, pcm):
         if self.state == "waiting" and self.detector.feed(pcm):
             self.stop_feedback()
+            self.hit_at = time.monotonic()
+            print(f"[KWS] hit model={self.model} timestamp={time.time():.3f}", flush=True)
             self.state = "prompt"
             self.session.runtime.set_soft_pause(True, timeout=None)
             self.prompt = uuid.uuid4().hex
