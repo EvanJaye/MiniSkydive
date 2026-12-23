@@ -111,6 +111,7 @@ final class MiniSkydiveViewModel: ObservableObject {
     @Published var llmTokenInput: String = ""
     @Published var hasSavedLLMToken: Bool = false
 
+    @Published var localASRModel = "FunAudioLLM/SenseVoiceSmall"
     @Published var asrMode: String = "local" // "local" | "http"
     @Published var asrEndpoint: String = "https://api.siliconflow.cn/v1/audio/transcriptions"
     @Published var asrModel: String = "FunAudioLLM/SenseVoiceSmall"
@@ -160,7 +161,13 @@ final class MiniSkydiveViewModel: ObservableObject {
 
         let url = URL(string: savedWS) ?? URL(string: MiniSkydiveConstants.defaultBrainWSURL)!
         self.session = SkydiveSessionClient(wsURL: url)
+        localASRModel = defaults.string(forKey: "ms.saved.localASRModel") ?? localASRModel
+        if asrMode == "local" {
+            if asrModel == "Qwen/Qwen3-ASR-0.6B" { localASRModel = asrModel }
+            asrModel = defaults.string(forKey: "ms.saved.remoteASRModel") ?? asrModel
+        }
         self.session.delegate = self
+        speech.backendURL = { [weak self] in self?.backendHTTPBase }
         speech.playbackChanged = { [weak mic = session.micCapture] playing in
             mic?.setSpeechPlaying(playing)
         }
@@ -319,7 +326,11 @@ final class MiniSkydiveViewModel: ObservableObject {
         virtualCursorEnabled = cfg.virtualCursor
         asrMode = cfg.asrMode
         asrEndpoint = cfg.asrEndpoint
-        asrModel = cfg.asrModel
+        if asrMode == "local" {
+            localASRModel = cfg.asrModel == "Qwen/Qwen3-ASR-0.6B" ? cfg.asrModel : "FunAudioLLM/SenseVoiceSmall"
+        } else {
+            asrModel = cfg.asrModel
+        }
         hasSavedASRToken = cfg.asrHasToken || (KeychainStore.load(account: asrKeyAccount) != nil)
         session.screenCapture.updateCaptureQuality(maxEdge: cfg.captureMaxEdge, jpegQuality: cfg.captureJpegQuality)
     }
@@ -425,7 +436,7 @@ final class MiniSkydiveViewModel: ObservableObject {
                 virtualCursor: virtualCursorEnabled,
                 asrMode: asrMode,
                 asrEndpoint: asrEndpoint,
-                asrModel: asrModel,
+                asrModel: asrMode == "local" ? localASRModel : asrModel,
                 asrToken: effectiveASRTok,
                 clearASRToken: clearASRToken
             )
@@ -438,7 +449,9 @@ final class MiniSkydiveViewModel: ObservableObject {
                 self.virtualCursorEnabled = updated.virtualCursor
                 self.asrMode = updated.asrMode
                 self.asrEndpoint = updated.asrEndpoint
-                self.asrModel = updated.asrModel
+                if updated.asrMode != "local" { self.asrModel = updated.asrModel }
+                self.defaults.set(self.localASRModel, forKey: "ms.saved.localASRModel")
+                self.defaults.set(self.asrModel, forKey: "ms.saved.remoteASRModel")
                 self.hasSavedLLMToken = updated.llmHasToken
                 self.hasSavedASRToken = updated.asrHasToken
                 self.defaults.set(updated.llmDialect, forKey: "ms.saved.llmDialect")
@@ -665,6 +678,7 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
             self.connection = status
             if status != .connected {
                 self.speech.stop()
+                self.speech.resetPrefix()
                 self.savingWakeWord = false
             }
             self.connectionNote = (status == .connected) ? nil : detail
@@ -741,11 +755,22 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
         }
     }
 
+    nonisolated func sessionDidReceiveReplyPrefix(_ text: String, source: ReplySource) {
+        Task { @MainActor in
+            if text.isEmpty {
+                self.speech.resetPrefix()
+            } else if !self.isSpeaking && source.shouldRead(voice: self.readVoiceReplies,
+                                                             text: self.readTextReplies, live: self.liveEnabled) {
+                self.speech.appendPrefix(text)
+            }
+        }
+    }
+
     nonisolated func sessionDidReceiveReply(_ text: String, source: ReplySource) {
         Task { @MainActor in
             if !self.isSpeaking && source.shouldRead(voice: self.readVoiceReplies,
                                                      text: self.readTextReplies, live: self.liveEnabled) {
-                self.speech.speak(text)
+                self.speech.completeReply(text)
             }
             let useCaption = self.routeRepliesToCaptions && text.count <= 180
             if useCaption {
@@ -820,16 +845,66 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
 @MainActor
 final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private static let keyAccount = "cosyvoice_api_key"
-    @Published var cloud = UserDefaults.standard.bool(forKey: "ms.cosy.enabled")
+    private static var savedEngine: String {
+        UserDefaults.standard.string(forKey: "ms.speech.engine")
+            ?? (UserDefaults.standard.bool(forKey: "ms.cosy.enabled") ? "cloud" : "system")
+    }
+    @Published var engine = WakeSpeech.savedEngine
+    var backendURL: (() -> URL?)?
+    private lazy var localOutput = CosyVoice.Output(sampleRate: 24000)
+    private weak var activeOutput: CosyVoice.Output?
+    private var prefix = ""
+    private var input: AsyncStream<String>.Continuation?
+
+    func appendPrefix(_ text: String) {
+        guard text.hasPrefix(prefix) else { return }
+        if prefix.isEmpty {
+            guard !busy, ["kokoro", "qwen3-tts"].contains(Self.savedEngine) else { return }
+            let (stream, continuation) = AsyncStream<String>.makeStream()
+            input = continuation
+            queue.append((text, nil))
+            playNext(stream: stream)
+        }
+        input?.yield(String(text.dropFirst(prefix.count)))
+        prefix = text
+    }
+
+    func completeReply(_ text: String) {
+        guard !prefix.isEmpty, text.hasPrefix(prefix) else {
+            resetPrefix()
+            speak(text)
+            return
+        }
+        // An interrupted prefix consumes its final event without restarting speech.
+        input?.yield(String(text.dropFirst(prefix.count)))
+        input?.finish()
+        if input != nil && !queue.isEmpty { queue[0].text = text }
+        input = nil
+        prefix = ""
+    }
+
+    func resetPrefix() {
+        if input != nil { stop() }
+        prefix = ""
+    }
     @Published var model = UserDefaults.standard.string(forKey: "ms.cosy.model") ?? CosyVoice().model
     @Published var voice = UserDefaults.standard.string(forKey: "ms.cosy.voice") ?? CosyVoice().voice
+    @Published var localVoice = UserDefaults.standard.string(forKey: "ms.speech.localVoice") ?? ""
+    @Published var pitch = UserDefaults.standard.object(forKey: "ms.speech.pitch") as? Double ?? 1.0
+    @Published var rate = UserDefaults.standard.object(forKey: "ms.speech.rate") as? Double ?? 1.0
+    let localVoices = AVSpeechSynthesisVoice.speechVoices()
+        .filter { $0.language.hasPrefix("zh") }
+        .sorted { $0.name < $1.name }
     @Published var workspace = UserDefaults.standard.string(forKey: "ms.cosy.workspace") ?? ""
     @Published var keyInput = ""
     @Published private(set) var hasSavedKey = KeychainStore.load(account: WakeSpeech.keyAccount) != nil
 
     func applySettings() {
         let defaults = UserDefaults.standard
-        defaults.set(cloud, forKey: "ms.cosy.enabled")
+        defaults.set(localVoice, forKey: "ms.speech.localVoice")
+        defaults.set(pitch, forKey: "ms.speech.pitch")
+        defaults.set(rate, forKey: "ms.speech.rate")
+        defaults.set(engine, forKey: "ms.speech.engine")
         defaults.set(model, forKey: "ms.cosy.model")
         defaults.set(voice, forKey: "ms.cosy.voice")
         defaults.set(workspace, forKey: "ms.cosy.workspace")
@@ -871,27 +946,67 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         if !busy { playNext() }
     }
 
-    private func playNext(preview: Bool = false) {
+    private func playNext(preview: Bool = false, stream: AsyncStream<String>? = nil) {
         guard let item = queue.first else { busy = false; return }
         busy = true
         error = nil
         let defaults = UserDefaults.standard
-        let useCloud = preview ? cloud : defaults.bool(forKey: "ms.cosy.enabled")
-        guard useCloud else { playLocal(item.text); return }
+        let engine = preview ? self.engine : Self.savedEngine
+        let pitch = preview ? self.pitch : defaults.object(forKey: "ms.speech.pitch") as? Double ?? 1.0
+        let rate = preview ? self.rate : defaults.object(forKey: "ms.speech.rate") as? Double ?? 1.0
+        let localVoice = preview ? self.localVoice : defaults.string(forKey: "ms.speech.localVoice") ?? ""
+        if engine == "kokoro" || engine == "qwen3-tts" {
+            activeOutput = localOutput
+            let chunks = stream ?? AsyncStream { continuation in
+                continuation.yield(item.text)
+                continuation.finish()
+            }
+            task = Task {
+                do {
+                    guard let url = backendURL?() else { throw URLError(.cannotConnectToHost) }
+                    try await CosyVoice().playLocal(chunks, base: url, model: engine,
+                                                   isPrompt: item.completion != nil, output: localOutput) {
+                        self.playing = true
+                    }
+                    guard !Task.isCancelled else { return }
+                    finish()
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.error = "Local synthesis failed. Check the backend and model download."
+                    if playing {
+                        // Do not replay the beginning after a mid-stream failure.
+                        input?.finish()
+                        input = nil
+                        finish()
+                    } else if input != nil {
+                        // Wait for the final say event before falling back.
+                        input?.finish()
+                        input = nil
+                        prefix = ""
+                        finish()
+                    } else {
+                        playLocal(queue.first?.text ?? item.text, voice: localVoice, pitch: pitch, rate: rate)
+                    }
+                }
+            }
+            return
+        }
+        guard engine == "cloud" else { playLocal(item.text, voice: localVoice, pitch: pitch, rate: rate); return }
         let env = ProcessInfo.processInfo.environment
         let secret = [preview ? keyInput : nil, KeychainStore.load(account: Self.keyAccount), env["COSYVOICE_API_KEY"], env["DASHSCOPE_API_KEY"]]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }
         guard let secret else {
             error = "Missing Bailian API key — using system speech instead."
-            playLocal(item.text)
+            playLocal(item.text, voice: localVoice, pitch: pitch, rate: rate)
             return
         }
         let model = preview ? self.model : defaults.string(forKey: "ms.cosy.model") ?? CosyVoice().model
         let voice = preview ? self.voice : defaults.string(forKey: "ms.cosy.voice") ?? CosyVoice().voice
         let workspace = preview ? self.workspace : defaults.string(forKey: "ms.cosy.workspace") ?? ""
         let channel = CosyVoice(model: model.trimmingCharacters(in: .whitespacesAndNewlines),
-                                voice: voice.trimmingCharacters(in: .whitespacesAndNewlines))
+                                voice: voice.trimmingCharacters(in: .whitespacesAndNewlines), pitch: pitch, rate: rate)
+        activeOutput = cloudOutput
         let space = workspace.isEmpty ? env["DASHSCOPE_WORKSPACE"] ?? "" : workspace
         task = Task {
             do {
@@ -904,14 +1019,16 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
             } catch {
                 guard !Task.isCancelled else { return }
                 self.error = "CosyVoice: \(error.localizedDescription) — using system speech instead."
-                playLocal(item.text)
+                playLocal(item.text, voice: localVoice, pitch: pitch, rate: rate)
             }
         }
     }
 
-    private func playLocal(_ text: String) {
+    private func playLocal(_ text: String, voice: String, pitch: Double, rate: Double) {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        utterance.voice = localVoices.first { $0.identifier == voice } ?? AVSpeechSynthesisVoice(language: "zh-CN")
+        utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * Float(rate))
+        utterance.pitchMultiplier = Float(pitch)
         current = utterance
         synth.delegate = self
         playing = true
@@ -919,6 +1036,7 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
     }
 
     private func finish() {
+        activeOutput = nil
         playing = false
         current = nil
         task = nil
@@ -933,6 +1051,10 @@ final class WakeSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate 
         queue.removeAll()
         busy = false
         current = nil
+        input?.finish()
+        input = nil
+        activeOutput?.stop()
+        activeOutput = nil
         synth.stopSpeaking(at: .immediate)
         playing = false
     }

@@ -187,6 +187,32 @@ class LocalSenseVoiceASR:
         return None
 
 
+class LocalQwenASR(LocalSenseVoiceASR):
+    def __init__(self, cfg: ASRConfig):
+        super().__init__(cfg)
+        self.name = "local:qwen3-asr-0.6b"
+
+    def _ensure_loaded_sync(self) -> Any:
+        import sherpa_onnx
+        from .local_models import snapshot
+
+        with self._lock:
+            if self._recognizer is None:
+                root = snapshot(
+                    "csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
+                    "68818b2313fe77bd06f6a7c5068ff3ef59d02b8a",
+                    ["*.onnx", "tokenizer/*"],
+                )
+                self._recognizer = sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
+                    conv_frontend=str(root / "conv_frontend.onnx"),
+                    encoder=str(root / "encoder.int8.onnx"),
+                    decoder=str(root / "decoder.int8.onnx"),
+                    tokenizer=str(root / "tokenizer"),
+                    num_threads=4,
+                )
+            return self._recognizer
+
+
 class HttpFastASR:
     def __init__(self, cfg: ASRConfig, *, http_client: httpx.AsyncClient | None = None):
         self.cfg = cfg
@@ -324,6 +350,8 @@ class DynamicASR:
     def name(self) -> str:
         m = self._effective_mode()
         if m == "local":
+            if self.cfg.model.lower() == "qwen/qwen3-asr-0.6b":
+                return "local:qwen3-asr-0.6b"
             return "local:sensevoice-int8"
         if m == "ws":
             return f"ws:{self.cfg.model}"
@@ -334,8 +362,9 @@ class DynamicASR:
     def _active_backend(self) -> FastASR:
         m = self._effective_mode()
         if m == "local":
-            if self._local is None:
-                self._local = LocalSenseVoiceASR(self.cfg)
+            if self._local is None or self._local.name != self.name:
+                backend = LocalQwenASR if self.name == "local:qwen3-asr-0.6b" else LocalSenseVoiceASR
+                self._local = backend(self.cfg)
             return self._local
         if m == "ws":
             if self._ws is None:

@@ -96,3 +96,15 @@ def test_app_bundle_config_redirects_runs_dir_outside_readonly_bundle(tmp_path: 
     cfg = load_config(cfg_file)
     assert ".app/Contents/" not in Path(cfg.context.runs_dir).as_posix()
     assert cfg.context.runs_dir.endswith("/runs")
+
+
+def test_switch_local_models_without_restarting():
+    cfg = ASRConfig(mode="local")
+    dyn = DynamicASR(cfg)
+    assert dyn._active_backend().name == "local:sensevoice-int8"
+    cfg.model = "Qwen/Qwen3-ASR-0.6B"
+    qwen = dyn._active_backend()
+    assert qwen.name == dyn.name == "local:qwen3-asr-0.6b"
+    assert dyn._active_backend() is qwen
+    cfg.model = "FunAudioLLM/SenseVoiceSmall"
+    assert dyn._active_backend().name == "local:sensevoice-int8"

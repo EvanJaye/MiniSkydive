@@ -254,7 +254,7 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
             openSettings: { [weak self] in self?.openSettingsWindow() },
             openHistory: { [weak self] in self?.openHistoryWindow() },
             onHeightChange: { [weak self] newHeight in
-                self?.resizeFloatingPanel(toHeight: newHeight)
+                self?.scheduleFloatingResize(newHeight)
             },
             onBarDragEnded: { [weak self] in self?.floatingBarDragEnded() }
         )
@@ -304,6 +304,20 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
         guard origin != frame.origin else { return }
         panel.setFrameOrigin(origin)
         FloatingBarPlacement.saveOrigin(origin, to: .standard)
+    }
+
+    private var pendingPanelHeight: CGFloat?
+
+    private func scheduleFloatingResize(_ height: CGFloat) {
+        // GeometryReader can report several heights during a single AppKit layout pass.
+        let scheduled = pendingPanelHeight != nil
+        pendingPanelHeight = height
+        guard !scheduled else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let height = self.pendingPanelHeight else { return }
+            self.pendingPanelHeight = nil
+            self.resizeFloatingPanel(toHeight: height)
+        }
     }
 
     private func resizeFloatingPanel(toHeight targetHeight: CGFloat) {

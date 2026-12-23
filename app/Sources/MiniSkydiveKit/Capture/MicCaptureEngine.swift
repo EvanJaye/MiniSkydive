@@ -66,7 +66,7 @@ public final class MicCaptureEngine {
 
     public func start() {
         lock.lock()
-        if isRunning {
+        if isRunning || isRestartScheduled {
             lock.unlock()
             return
         }
@@ -122,22 +122,20 @@ public final class MicCaptureEngine {
         }
         isRestartScheduled = false
         let inputNode = engine.inputNode
-        inputNode.removeTap(onBus: 0)
         if engine.isRunning {
             engine.stop()
         }
-        // Disable VoiceProcessingIO before reset when switching to raw mic, and REUSE `self.engine`
+        // Disable VoiceProcessingIO when switching to raw mic, and REUSE `self.engine`
         // rather than reallocating a new AVAudioEngine — deallocating a VoiceProcessingIO AVAudioEngine
         // on macOS with USB/virtual audio devices can throw an uncatchable ObjC NSException in
         // AUGraphNodeIOV3::DeallocateInputBlock() (Issue #21).
-        if !useAEC && voiceProcessingActive {
+        if !useAEC && inputNode.isVoiceProcessingEnabled {
             do {
                 try inputNode.setVoiceProcessingEnabled(false)
             } catch {
                 NSLog("MiniSkydive: Warning disabling VoiceProcessingIO (%@)", error.localizedDescription)
             }
         }
-        engine.reset()
 
         self.converter = nil
         self.monoSourceFormat = nil
@@ -148,7 +146,9 @@ public final class MicCaptureEngine {
 
         if useAEC {
             do {
-                try inputNode.setVoiceProcessingEnabled(true)
+                if !inputNode.isVoiceProcessingEnabled {
+                    try inputNode.setVoiceProcessingEnabled(true)
+                }
                 inputNode.isVoiceProcessingBypassed = false
                 inputNode.isVoiceProcessingAGCEnabled = true
                 inputNode.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
@@ -169,12 +169,16 @@ public final class MicCaptureEngine {
         }
 
         let tapBufferFrames = AVAudioFrameCount(max(512, Int((tapFormat?.sampleRate ?? 48_000) * 0.04)))
-        inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: tapBufferFrames, format: tapFormat) { [weak self] buffer, _ in
             self?.processInputBuffer(buffer)
         }
 
         do {
+            if voiceProcessingActive {
+                // VoiceProcessingIO needs a clocked downlink even for capture-only use.
+                // Accessing the lazy mixer connects it to output without routing mic audio there.
+                _ = engine.mainMixerNode
+            }
             engine.prepare()
             try engine.start()
             isRunning = true
@@ -236,7 +240,7 @@ public final class MicCaptureEngine {
             guard let self else { return }
             self.lock.lock()
             let shouldProceed = self.isRestartScheduled && (self.restartGeneration == gen)
-            self.isRestartScheduled = false
+            if shouldProceed { self.isRestartScheduled = false }
             self.lock.unlock()
             if shouldProceed {
                 self.start()

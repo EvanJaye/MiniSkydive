@@ -4,6 +4,21 @@ import Testing
 
 @MainActor
 struct CosyVoiceTests {
+    @Test func localAudioUsesNativeRateAndStopsWithoutDraining() async throws {
+        let output = CosyVoice.Output(sampleRate: 24000)
+        let first = output.begin(isPrompt: false)
+        let packet = Data(repeating: 0, count: 7680) // 160 ms of mono PCM16
+        #expect(first.push(packet) == packet)
+        let buffer = try await CosyVoice.decode(packet, sampleRate: Int(output.format.sampleRate))
+        #expect(buffer.format.sampleRate == 24000 && buffer.frameLength == 3840)
+        output.stop()
+        #expect(output.current == nil)
+        let next = output.begin(isPrompt: true)
+        output.finish(first)
+        #expect(output.current === next)
+        output.stop()
+    }
+
     @Test func buffersByAudioDurationAndRecoversAfterStarvation() {
         let buffer = CosyVoice.PlaybackBuffer(sampleRate: 22050, isPrompt: false)
         let packet = Data(repeating: 1, count: 4410) // 100 ms of mono PCM16
@@ -76,8 +91,10 @@ struct CosyVoiceTests {
         #expect(samples[3] == Float(32767) / 32768)
     }
 
-    @Test func duplexHandshakeAndAudio() async throws {
-        let voice = CosyVoice()
+    @Test(arguments: [1.0, 0.85, 1.25])
+    func duplexHandshakeAndAudio(pitch: Double) async throws {
+        let rate = pitch == 1 ? 1.0 : (pitch < 1 ? 2.0 : 0.5)
+        let voice = pitch == 1 ? CosyVoice() : CosyVoice(voice: "longshu_v3", pitch: pitch, rate: rate)
         var actions = [String]()
         var ids = Set<String>()
         var audio = Data()
@@ -96,7 +113,9 @@ struct CosyVoiceTests {
             if actions.count == 1 {
                 #expect(payload["model"] as? String == "cosyvoice-v3-flash")
                 let params = try #require(payload["parameters"] as? [String: Any])
-                #expect(params["voice"] as? String == "longanyang")
+                #expect(params["voice"] as? String == (pitch == 1 ? "longanyang" : "longshu_v3"))
+                #expect(params["rate"] as? Double == rate)
+                #expect(params["pitch"] as? Double == pitch)
                 #expect(params["format"] as? String == "pcm")
             } else if actions.count == 2 {
                 #expect((payload["input"] as? [String: String])?["text"] == "我在")

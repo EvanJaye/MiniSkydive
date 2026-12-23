@@ -1270,6 +1270,8 @@ class SkyDiveRuntime:
                             await self._emit("assistant.reply", step=step, source="fast", text=str(cmd.args["text"]).strip())
 
                 worker = asyncio.create_task(executor_worker())
+                prefix = ""
+                leading = not early_partial
                 try:
                     if step == 1 and instant_clear:
                         raw_chunks.append(instant_clear.raw)
@@ -1280,7 +1282,14 @@ class SkyDiveRuntime:
                                 break
                             raw_chunks.append(delta)
                             for cmd in parser.feed(delta):
+                                leading = False
                                 cmd_queue.put_nowait(cmd)
+                            if leading and self._resume_event.is_set():
+                                # Never speak ahead of an earlier action or a speculative ASR step.
+                                partial = parser.speech_prefix()
+                                if len(partial) > len(prefix):
+                                    prefix = partial
+                                    await self._emit("assistant.prefix", text=prefix)
                         if not self._cancel_event.is_set():
                             for cmd in parser.flush():
                                 cmd_queue.put_nowait(cmd)
@@ -1302,6 +1311,9 @@ class SkyDiveRuntime:
                             _commit_ephemeral_user()
                         self.memory.append_assistant(partial_reply, tag=f"fast_interrupted_step_{step}")
                     raise
+                finally:
+                    if prefix:
+                        await self._emit("assistant.prefix", text="")
 
                 if self._cancel_event.is_set():
                     final_status = "stopped"

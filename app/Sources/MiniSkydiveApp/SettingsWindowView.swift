@@ -117,7 +117,13 @@ struct SettingsWindowView: View {
                 .pickerStyle(.segmented)
 
                 if vm.asrMode == "local" {
-                    Text(l10n.text("On-device speech recognition — works offline with no API key required."))
+                    Picker(l10n.text("ASR Model"), selection: $vm.localASRModel) {
+                        Text("SenseVoice-Small INT8").tag("FunAudioLLM/SenseVoiceSmall")
+                        Text("Qwen3-ASR 0.6B INT8").tag("Qwen/Qwen3-ASR-0.6B")
+                    }
+                    Text(l10n.text(vm.localASRModel == "Qwen/Qwen3-ASR-0.6B"
+                        ? "Downloads on first use. Works offline once cached."
+                        : "On-device speech recognition — works offline with no API key required."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
@@ -411,19 +417,44 @@ private struct SpeechSettings: View {
     @ObservedObject var speech: WakeSpeech
     @Environment(\.appLocalizer) private var l10n
 
+    private func speechSlider(_ title: String, value: Binding<Double>) -> some View {
+        HStack {
+            Slider(value: value, in: 0.5...2, step: 0.05) {
+                Text(title)
+            }
+            Text(String(format: "%.2f×", value.wrappedValue)).monospacedDigit()
+            Button(l10n.text("Restore Default")) { value.wrappedValue = 1 }
+                .disabled(value.wrappedValue == 1)
+        }
+    }
+
     var body: some View {
         Section(l10n.text("Speech Synthesis")) {
-            Picker(l10n.text("Engine"), selection: $speech.cloud) {
-                Text("macOS").tag(false)
-                Text(l10n.text("Aliyun CosyVoice")).tag(true)
+            Picker(l10n.text("Engine"), selection: $speech.engine) {
+                Text("macOS").tag("system")
+                Text("Kokoro-82M · " + l10n.text("Local")).tag("kokoro")
+                Text("Qwen3-TTS 0.6B · " + l10n.text("Local")).tag("qwen3-tts")
+                Text(l10n.text("Aliyun CosyVoice")).tag("cloud")
             }
-            .pickerStyle(.segmented)
 
-            if speech.cloud {
+            if speech.engine == "cloud" {
                 TextField(l10n.text("TTS Model"), text: $speech.model)
                     .font(.system(.body, design: .monospaced))
-                TextField(l10n.text("Voice ID"), text: $speech.voice)
-                    .font(.system(.body, design: .monospaced))
+                HStack {
+                    TextField(l10n.text("Voice ID"), text: $speech.voice)
+                        .font(.system(.body, design: .monospaced))
+                    if speech.model.trimmingCharacters(in: .whitespacesAndNewlines) == "cosyvoice-v3-flash" {
+                        Menu(l10n.text("Voice presets")) {
+                            Button("龙安洋 · longanyang") { speech.voice = "longanyang" }
+                            Button("龙安欢 · longanhuan_v3") { speech.voice = "longanhuan_v3" }
+                            Button("龙安燃 · longanran_v3") { speech.voice = "longanran_v3" }
+                            Button("龙书 · longshu_v3") { speech.voice = "longshu_v3" }
+                            Button("龙硕 · longshuo_v3") { speech.voice = "longshuo_v3" }
+                            Button("Bella · loongbella_v3") { speech.voice = "loongbella_v3" }
+                        }
+                        .fixedSize()
+                    }
+                }
                 TextField(l10n.text("Workspace ID (optional)"), text: $speech.workspace)
                     .font(.system(.body, design: .monospaced))
                 HStack {
@@ -439,9 +470,26 @@ private struct SpeechSettings: View {
                 if let error = speech.error {
                     Text(l10n.speechError(error)).font(.caption).foregroundStyle(.red)
                 }
-            } else {
+            } else if speech.engine == "system" {
+                Picker(l10n.text("Voice"), selection: $speech.localVoice) {
+                    Text(l10n.text("System")).tag("")
+                    ForEach(speech.localVoices, id: \.identifier) { voice in
+                        Text("\(voice.name) · \(voice.language)").tag(voice.identifier)
+                    }
+                }
                 Text(l10n.text("On-device speech synthesis — works offline with no API key required."))
                     .font(.callout).foregroundStyle(.secondary)
+            } else {
+                LabeledContent(l10n.text("Voice"), value: speech.engine == "kokoro" ? "Xiaoxiao" : "Vivian")
+                Text(l10n.text("Downloads on first use. Works offline once cached."))
+                    .font(.callout).foregroundStyle(.secondary)
+                if let error = speech.error {
+                    Text(l10n.text(error)).font(.caption).foregroundStyle(.red)
+                }
+            }
+            if speech.engine == "system" || speech.engine == "cloud" {
+                speechSlider(l10n.text("Pitch"), value: $speech.pitch)
+                speechSlider(l10n.text("Speech rate"), value: $speech.rate)
             }
             Button(l10n.text("Preview")) { speech.preview() }
                 .disabled(speech.busy)

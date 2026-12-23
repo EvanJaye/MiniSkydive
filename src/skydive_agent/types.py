@@ -94,6 +94,7 @@ class EngineEvent:
         "task.started",
         "action.emit",
         "action.result",
+        "assistant.prefix",
         "assistant.reply",
         "reflection.json",
         "history.recalled",

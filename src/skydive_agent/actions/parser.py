@@ -406,6 +406,17 @@ class LineActionParser:
         cmd = parse_action_line(line)
         return [cmd] if cmd is not None else []
 
+    def speech_prefix(self) -> str:
+        """Expose only complete clauses inside an explicit, quoted say command."""
+        if self._dsml_buf:
+            return ""
+        match = re.match(r'^\s*say\s+"([^"\\]*)', self._buf)
+        if not match:
+            return ""
+        text = match[1]
+        end = max((m.end() for m in re.finditer(r"[。！？；，!?;]|[.,](?=\s)", text)), default=0)
+        return text[:end].strip()
+
     def feed(self, chunk: str) -> list[ActionCommand]:
         self._buf += chunk
         out: list[ActionCommand] = []

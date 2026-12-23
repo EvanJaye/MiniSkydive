@@ -817,7 +817,7 @@ class SkydiveAppSession:
             self._fresh_frame_futures.pop(req_id, None)
 
     async def emit(self, kind: str, **data: Any) -> None:
-        if kind == "say" and "input_source" not in data:
+        if kind in ("say", "say.prefix") and "input_source" not in data:
             task = self._tasks.get(self._active_task_id or "", {})
             data["input_source"] = task.get("input_source", "system")
         if kind == "ink.draw":
@@ -928,6 +928,8 @@ class SkydiveAppSession:
                     self._tasks[tid] = rec
                     await self.emit("task.updated", **rec)
                 await self.set_label("Working", detail="Action")
+            elif ev.type == "assistant.prefix":
+                await self.emit("say.prefix", text=ev.data["text"])
             elif ev.type == "action.emit":
                 verb = str(ev.data.get("verb") or "").lower()
                 print(f"[FAST step={ev.data.get('step')}] {ev.data.get('raw')}", flush=True)

@@ -23,6 +23,7 @@ public protocol SkydiveSessionDelegate: AnyObject {
     func sessionDidReceiveTranscript(_ text: String, final: Bool)
     func sessionDidUpdateWakeWord(_ word: String?, model: String?, error: String?)
     func sessionDidWake(_ text: String, token: String)
+    func sessionDidReceiveReplyPrefix(_ text: String, source: ReplySource)
     func sessionDidReceiveReply(_ text: String, source: ReplySource)
     func sessionDidReceiveInk(_ instruction: InkDrawInstruction)
     func sessionDidUpdateTask(_ task: TaskRecord)
@@ -33,6 +34,7 @@ public protocol SkydiveSessionDelegate: AnyObject {
 }
 
 public extension SkydiveSessionDelegate {
+    func sessionDidReceiveReplyPrefix(_ text: String, source: ReplySource) {}
     func sessionDidUpdateWakeWord(_ word: String?, model: String?, error: String?) {}
     func sessionDidWake(_ text: String, token: String) {}
     func sessionDidMoveVirtualCursor(atDisplayPoint point: CGPoint, verb: String) {}
@@ -558,6 +560,11 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         case "wake.prompt":
             guard wakeMode, wantLive, let token = d["token"] as? String else { return }
             notifyMain { $0.sessionDidWake("我在", token: token) }
+
+        case "say.prefix":
+            let text = d["text"] as? String ?? ""
+            let source = ReplySource(rawValue: d["input_source"] as? String ?? "") ?? .other
+            notifyMain { $0.sessionDidReceiveReplyPrefix(text, source: source) }
 
         case "say":
             let text = (d["text"] as? String) ?? ""

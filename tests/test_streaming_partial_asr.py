@@ -436,3 +436,26 @@ def test_fast_loop_attaches_chronological_motion_sequence_during_animation(tmp_p
         await rt.aclose()
 
     asyncio.run(_run())
+
+
+def test_say_prefix_precedes_final_action(tmp_path):
+    prefixes = []
+
+    class StreamingLLM(_EarlyActionMockLLM):
+        async def stream_fast_action(self, messages):
+            yield 'say "你好，'
+            assert prefixes == ["你好，"]
+            yield '正在打开浏览器。'
+            yield '"\ndone "completed"\n'
+
+    cfg = AppConfig()
+    cfg.context.runs_dir = str(tmp_path)
+    cfg.agent.dry_run = True
+    cfg.agent.auto_capture_screen = False
+    exe = DryRunExecutor()
+    rt = SkyDiveRuntime(cfg, llm=StreamingLLM("", ""), asr=MockASR(), executor=exe)
+    rt.update_frame(_jpeg(), 320, 180, label="screen")
+    rt.on_event(lambda ev: prefixes.append(ev.data["text"]) if ev.type == "assistant.prefix" else None)
+    asyncio.run(rt.submit_text("告诉我进度", source="voice", wait=True))
+    assert prefixes == ["你好，", "你好，正在打开浏览器。", ""]
+    assert [cmd.args["text"] for cmd in exe.executed if cmd.verb == "say"] == ["你好，正在打开浏览器。"]

@@ -17,7 +17,8 @@ import json
 import os
 import re
 import signal
-from contextlib import asynccontextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from starlette.applications import Starlette
@@ -29,6 +30,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from ..actions.android_executor import list_android_devices
 from ..actions.executor import check_platform_permissions, normalize_device_target
 from ..agent.runtime import SkyDiveRuntime
+from ..audio import local_models
 from ..config import AppConfig, sanitize_ascii_field
 from ..context.history_store import HistoryStore
 from ..llm.realtime_bridge import resolve_realtime_provider
@@ -155,7 +157,7 @@ def _extract_session_id(conn: Request | WebSocket, body: dict[str, Any] | None =
     return None
 
 
-def _is_loopback_request(req: Request) -> bool:
+def _is_loopback_request(req: Request | WebSocket) -> bool:
     host = (req.client.host if req.client else "") or ""
     return host in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost", "testclient")
 
@@ -171,6 +173,7 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
         try:
             yield
         finally:
+            speech_worker.shutdown(wait=False, cancel_futures=True)
             await sessions.aclose_all()
 
     async def _safe_prewarm(asr_obj: Any) -> None:
@@ -178,6 +181,87 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
             await asr_obj.prewarm()
         except Exception as exc:
             print(f"[ASR] Startup prewarm warning: {exc}", flush=True)
+
+    # Keep MLX model creation and inference on the same worker thread.
+    speech_worker = ThreadPoolExecutor(max_workers=1)
+
+    speech_lock = asyncio.Lock()
+
+    async def local_speech(ws: WebSocket) -> None:
+        # Native clients only. Browsers must not drive a local model from a web page.
+        if not _is_loopback_request(ws) or ws.headers.get("origin"):
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        model = ws.query_params.get("model")
+        if model not in ("kokoro", "qwen3-tts"):
+            await ws.close(code=1008)
+            return
+        segments: asyncio.Queue[str | None] = asyncio.Queue()
+
+        async def receive() -> None:
+            pending = ""
+            size = 0
+            finished = False
+            while True:
+                message = await ws.receive_json()
+                if not isinstance(message, dict):
+                    raise ValueError("Invalid speech message")
+                kind = message.get("type")
+                if kind == "cancel":
+                    return
+                text = message.get("text", "")
+                if finished or kind not in ("append", "finish") or not isinstance(text, str):
+                    raise ValueError("Invalid speech message")
+                size += len(text)
+                if size > 4096:
+                    raise ValueError("Speech too long")
+                pending += text
+                finished = kind == "finish"
+                for segment in local_models.speech_segments(pending, final=finished):
+                    segments.put_nowait(segment)
+                    pending = pending[len(segment):]
+                if finished:
+                    segments.put_nowait(None)
+
+        async def send() -> None:
+            loop = asyncio.get_running_loop()
+            sent = False
+            while (text := await segments.get()) is not None:
+                # MLX's decoder has mutable streaming state, shared across requests.
+                async with speech_lock:
+                    # A cancelled download must not start inference after the model loads.
+                    engine = await loop.run_in_executor(speech_worker, local_models.load_tts, model)
+                    chunks = local_models.speech_pcm(engine, model, text.strip())
+                    try:
+                        while (pcm := await loop.run_in_executor(speech_worker, next, chunks, None)) is not None:
+                            await ws.send_bytes(pcm)
+                            sent = True
+                    finally:
+                        # Closing on the worker also handles cancellation during next().
+                        await loop.run_in_executor(speech_worker, chunks.close)
+            if not sent:
+                raise ValueError("Empty speech")
+            await ws.send_json({"type": "done"})
+
+        reader = asyncio.create_task(receive())
+        writer = asyncio.create_task(send())
+        try:
+            done, _ = await asyncio.wait([reader, writer], return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        except WebSocketDisconnect:
+            return
+        except Exception as exc:
+            print(f"[TTS] {model}: {exc}", flush=True)
+            await ws.close(code=1011)
+            return
+        finally:
+            reader.cancel()
+            writer.cancel()
+            await asyncio.gather(reader, writer, return_exceptions=True)
+        with suppress(WebSocketDisconnect):
+            await ws.close()
 
     async def health(req: Request) -> JSONResponse:
         target = sessions.get(_extract_session_id(req))
@@ -591,6 +675,7 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
         routes=[
             Route("/console", console_page, methods=["GET"]),
             Route("/phone", console_page, methods=["GET"]),
+            WebSocketRoute("/v1/local-speech", local_speech),
             Route("/health", health, methods=["GET"]),
             Route("/v1/shutdown", shutdown_server, methods=["POST"]),
             Route("/v1/device", get_device, methods=["GET"]),
