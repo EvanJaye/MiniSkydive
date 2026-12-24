@@ -116,3 +116,15 @@ def test_dashscope_uses_top_level_thinking_controls():
     for payload in (fast, reflect):
         assert "chat_template_kwargs" not in payload
         assert "thinking_mode" not in payload
+
+
+def test_reasoning_effort_off_disables_thinking_in_reflection():
+    ds_off = UnifiedDualModeLLM(LLMConfig(dialect="dashscope", reflect_reasoning_effort="off"))
+    payload = ds_off.build_low_reflect_payload([])
+    assert payload["enable_thinking"] is False
+    assert "reasoning_effort" not in payload
+
+    oa_llm = UnifiedDualModeLLM(LLMConfig(dialect="openai", reflect_reasoning_effort="low"))
+    oa_payload = oa_llm.build_low_reflect_payload([])
+    assert "chat_template_kwargs" not in oa_payload
+    assert "thinking_mode" not in oa_payload

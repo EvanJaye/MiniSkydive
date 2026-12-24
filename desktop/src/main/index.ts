@@ -18,15 +18,29 @@ import { clampCompanionBounds, defaultCompanionOrigin } from './spikeGeometry'
 import { backendEnvironment, resolvePreviewPaths } from './config'
 import { CredentialStore } from './credentials'
 import { PreferencesStore } from './preferences'
+import { ProviderStore, isHTTPDialect } from './providers'
 import { mapLegacyPreferences, readLegacyDefaultsDomain } from './legacyDefaults'
 import { BackendSupervisor, resolveBackendPlan, type BackendPlan } from './backend'
-import { requireTrustedSender, validateSettingsPatch, validateSubmitText, validateCredentialPatch, validateRuntimePatch, validateDevicePatch } from './ipc'
+import {
+  requireTrustedSender,
+  validateSettingsPatch,
+  validateSubmitText,
+  validateCredentialPatch,
+  validateRuntimePatch,
+  validateDevicePatch,
+  validateProviderUpsert,
+  validateProviderId,
+  validateProviderTest,
+} from './ipc'
 import { registerWindowRole, roleForWebContents } from './windows'
 import type { InstallRecord } from './backend'
 import {
   PERMISSION_KINDS,
   type CaptureProbeResult,
   type DesktopState,
+  type ModelProviderProfile,
+  type ModelProviderView,
+  type ProviderTestResult,
   type RuntimeConfigView,
   type SettingsSnapshot,
   type DeviceView, 
@@ -97,6 +111,7 @@ const helper = new HelperBridge()
 
 const credentialStore = new CredentialStore(previewPaths.credentialsFile)
 const preferencesStore = new PreferencesStore(join(previewPaths.supportDir, 'preferences.json'))
+const providerStore = new ProviderStore(join(previewPaths.supportDir, 'providers.json'))
 const UI_EXTRAS_FILE = join(previewPaths.supportDir, 'ui-extras.json')
 const COMPANION_BOUNDS_FILE = join(previewPaths.supportDir, 'companion-bounds.json')
 
@@ -139,6 +154,151 @@ const runtimeFile = join(previewPaths.supportDir, 'runtime.json')
 function savedRuntime() {
   if (!existsSync(runtimeFile)) return {}
   return validateRuntimePatch(JSON.parse(readFileSync(runtimeFile, 'utf8')))
+}
+
+function migrateLegacyProviderIfNeeded(): void {
+  if (providerStore.exists()) return
+  try {
+    const legacy = savedRuntime()
+    const legacyCreds = credentialStore.read()
+    providerStore.migrateFromLegacy(
+      {
+        dialect: legacy.dialect,
+        baseUrl: legacy.baseUrl,
+        model: legacy.model,
+        reasoningEffort: legacy.reasoningEffort,
+      },
+      legacyCreds.llmToken.length > 0,
+      (providerId) => credentialStore.setProviderToken(providerId, legacyCreds.llmToken),
+    )
+  } catch (error) {
+    process.stderr.write(`[desktop] provider migration skipped: ${errorMessage(error)}\n`)
+  }
+}
+migrateLegacyProviderIfNeeded()
+
+function providerViews(): ModelProviderView[] {
+  const activeId = providerStore.getActiveId()
+  const tokens = credentialStore.read().providerTokens ?? {}
+  return providerStore.getAll().map((p) => ({
+    ...p,
+    hasApiKey: (tokens[p.id] ?? '').length > 0,
+    isActive: p.id === activeId,
+  }))
+}
+
+async function applyProviderToBackend(profile: ModelProviderProfile, apiKey: string): Promise<void> {
+  await applyRuntime({
+    dialect: profile.dialect,
+    baseUrl: profile.baseUrl,
+    model: profile.model,
+    ...(isHTTPDialect(profile.dialect) && profile.reasoningEffort
+      ? { reasoningEffort: profile.reasoningEffort }
+      : {}),
+    apiKey,
+  })
+  savePrivateJson(runtimeFile, {
+    ...savedRuntime(),
+    dialect: profile.dialect,
+    baseUrl: profile.baseUrl,
+    model: profile.model,
+    ...(isHTTPDialect(profile.dialect) && profile.reasoningEffort
+      ? { reasoningEffort: profile.reasoningEffort }
+      : {}),
+    apiKey: '',
+  })
+  credentialStore.update({ llmToken: apiKey })
+}
+
+async function testProviderConnection(input: ReturnType<typeof validateProviderTest>): Promise<ProviderTestResult> {
+  const t0 = Date.now()
+  const storedToken = input.id ? credentialStore.getProviderToken(input.id) : ''
+  const token = (input.apiKey !== undefined && input.apiKey.trim().length > 0)
+    ? input.apiKey.trim()
+    : storedToken
+
+  if (!isHTTPDialect(input.dialect)) {
+    const rawUrl = input.baseUrl.trim()
+    if (rawUrl) {
+      try {
+        const parsed = new URL(rawUrl)
+        if (!['ws:', 'wss:', 'http:', 'https:'].includes(parsed.protocol)) {
+          return { ok: false, latencyMs: Date.now() - t0, message: 'URL 协议必须为 wss:// 或 https://' }
+        }
+      } catch {
+        return { ok: false, latencyMs: Date.now() - t0, message: 'WebSocket URL 格式无效' }
+      }
+    }
+    if (!token && input.dialect === 'openai_realtime' && (!rawUrl || rawUrl.includes('api.openai.com'))) {
+      return { ok: false, latencyMs: Date.now() - t0, message: 'OpenAI Realtime 需要填写 API Key' }
+    }
+    if (!token && input.dialect === 'gemini_live' && (!rawUrl || rawUrl.includes('generativelanguage.googleapis.com'))) {
+      return { ok: false, latencyMs: Date.now() - t0, message: 'Gemini Live 需要填写 API Key' }
+    }
+    return {
+      ok: true,
+      latencyMs: Date.now() - t0,
+      message: 'WebSocket 配置校验通过（实际连接将在开启实时模式时建立）',
+    }
+  }
+
+  const base = input.baseUrl.trim().replace(/\/+$/, '')
+  if (!base) return { ok: false, latencyMs: Date.now() - t0, message: '请填写 API Base URL' }
+  let modelsUrl: string
+  try {
+    const u = new URL(base)
+    if (!['http:', 'https:'].includes(u.protocol)) {
+      return { ok: false, latencyMs: Date.now() - t0, message: 'Base URL 必须以 http:// 或 https:// 开头' }
+    }
+    modelsUrl = `${base}/models`
+  } catch {
+    return { ok: false, latencyMs: Date.now() - t0, message: 'API Base URL 格式无效' }
+  }
+
+  const headers: Record<string, string> = {}
+  if (token) headers.authorization = `Bearer ${token}`
+  try {
+    const resp = await fetch(modelsUrl, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(8000),
+    })
+    const latencyMs = Date.now() - t0
+    if (resp.ok) {
+      let models: string[] = []
+      try {
+        const body = (await resp.json()) as { data?: Array<{ id?: unknown }> }
+        if (Array.isArray(body?.data)) {
+          models = body.data
+            .map((m) => (typeof m?.id === 'string' ? m.id : ''))
+            .filter((id) => id.length > 0)
+            .slice(0, 40)
+        }
+      } catch {
+        // non-json response still counts as reachable 200
+      }
+      const targetModel = input.model.trim()
+      const hasTarget = targetModel && models.includes(targetModel)
+      const hint = hasTarget
+        ? `连接成功，已找到模型 ${targetModel}`
+        : models.length > 0
+          ? `连接成功（共 ${models.length} 个模型）`
+          : '连接成功'
+      return { ok: true, latencyMs, message: `${hint} · ${latencyMs}ms`, models }
+    }
+    const errBody = (await resp.text()).slice(0, 180)
+    return {
+      ok: false,
+      latencyMs,
+      message: `HTTP ${resp.status}: ${errBody || resp.statusText}`,
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - t0,
+      message: errorMessage(error),
+    }
+  }
 }
 
 function loadCompanionOrigin(): { x: number; y: number } | null {
@@ -257,6 +417,7 @@ async function fetchRuntimeConfigView(): Promise<RuntimeConfigView | null> {
       dialect: typeof llm.dialect === 'string' ? llm.dialect : '',
       baseUrl: typeof llm.base_url === 'string' ? llm.base_url : '',
       model: typeof llm.model === 'string' ? llm.model : '',
+      reasoningEffort: typeof llm.reasoning_effort === 'string' ? llm.reasoning_effort : 'low',
       hasApiKey: Boolean(llm.has_api_key ?? data.has_token),
       asrMode: typeof asr.mode === 'string' ? asr.mode : '',
       asrEndpoint: typeof asr.endpoint === 'string' ? asr.endpoint : '',
@@ -361,6 +522,8 @@ async function settingsSnapshot(): Promise<SettingsSnapshot> {
     preferences: { ...preferencesStore.get(), driveMode: desktopState.driveMode },
     extras: { ...uiExtras },
     runtime: await fetchRuntimeConfigView(),
+    providers: providerViews(),
+    activeProviderId: providerStore.getActiveId(),
     credentials: credentialStore.summary(),
     permissions: { ...state.permissions },
     shortcuts: { ...shortcutBindings },
@@ -518,12 +681,23 @@ function readInstallRecord(): InstallRecord | null {
  * helper to open a dry-run session. Only session.created opens text submit.
  * Spike bench/smoke runs do not auto-open so those measurements stay isolated.
  */
-async function ensureDesktopSession(drive = false): Promise<void> {
+async function ensureDesktopSession(drive?: boolean): Promise<void> {
   if (process.env.MINISKYDIVE_SPIKE_BENCH === '1' || SMOKE) return
   if (!state.helper.ready) return
   if (desktopState.connection === 'connecting' || (desktopState.connection === 'connected' && !desktopState.stopped)) return
   updateDesktopState({ connection: 'connecting', lastError: null, live: false, driveMode: false })
   const attempt = ++desktopSessionAttempt
+  const savedDrive = preferencesStore.get().driveMode
+  let requestedDrive = drive ?? savedDrive
+  let drivePermissionNotice: string | null = null
+  if (requestedDrive) {
+    await refreshPermissions()
+    if (attempt !== desktopSessionAttempt) return
+    if (state.permissions.screen !== 'granted' || state.permissions.accessibility !== 'granted') {
+      requestedDrive = false
+      drivePermissionNotice = '开启桌面控制需要屏幕录制和辅助功能权限，当前为演练模式'
+    }
+  }
   pushExcludedPids()
   try {
     if (!backendPlan) {
@@ -553,8 +727,25 @@ async function ensureDesktopSession(drive = false): Promise<void> {
     if (!backendPort) throw new Error('Python 服务未就绪')
     const saved = savedRuntime()
     const { llmToken, asrToken } = credentialStore.read()
-    if (Object.keys(saved).length || llmToken || asrToken) {
-      await applyRuntime({ ...saved, ...(llmToken && { apiKey: llmToken }), ...(asrToken && { asrKey: asrToken }) })
+    const activeProvider = providerStore.getActive()
+    const activeProviderToken = activeProvider ? credentialStore.getProviderToken(activeProvider.id) : llmToken
+    const startupPatch = activeProvider
+      ? {
+          dialect: activeProvider.dialect,
+          baseUrl: activeProvider.baseUrl,
+          model: activeProvider.model,
+          ...(isHTTPDialect(activeProvider.dialect) && activeProvider.reasoningEffort
+            ? { reasoningEffort: activeProvider.reasoningEffort }
+            : {}),
+          apiKey: activeProviderToken,
+          ...(saved.asrMode !== undefined ? { asrMode: saved.asrMode } : {}),
+          ...(saved.asrEndpoint !== undefined ? { asrEndpoint: saved.asrEndpoint } : {}),
+          ...(saved.asrModel !== undefined ? { asrModel: saved.asrModel } : {}),
+          ...(asrToken ? { asrKey: asrToken } : {}),
+        }
+      : { ...saved, ...(llmToken && { apiKey: llmToken }), ...(asrToken && { asrKey: asrToken }) }
+    if (Object.keys(startupPatch).length > 0) {
+      await applyRuntime(startupPatch)
     }
     if (attempt !== desktopSessionAttempt) return
     const endpoint = `ws://127.0.0.1:${backendPort}/v1/session`
@@ -562,7 +753,7 @@ async function ensureDesktopSession(drive = false): Promise<void> {
       'session.open',
       {
         endpoint,
-        mode: drive ? 'drive' : 'dry-run',
+        mode: requestedDrive ? 'drive' : 'dry-run',
         live: false,
         excludedPids: excludedPidList(),
         companionHost: 'none',
@@ -571,12 +762,12 @@ async function ensureDesktopSession(drive = false): Promise<void> {
       17000,
     )
     if (attempt !== desktopSessionAttempt) return
-    const driveMode = drive && data.driveMode === true
+    const driveMode = requestedDrive && data.driveMode === true
     updateDesktopState({
       connection: 'connected', driveMode, tasks: [], transcript: null, lastReply: null,
       sessionId: typeof data.session === 'string' ? data.session : null,
       stopped: false,
-      lastError: drive && !driveMode ? '未取得设备控制权，当前为演练模式' : null,
+      lastError: requestedDrive && !driveMode ? '未取得设备控制权，当前为演练模式' : drivePermissionNotice,
     })
   } catch (error) {
     if (attempt !== desktopSessionAttempt) return
@@ -1170,6 +1361,7 @@ async function applyRuntime(p: ReturnType<typeof validateRuntimePatch>): Promise
   if (p.dialect !== undefined) llmPayload.dialect = p.dialect
   if (p.baseUrl !== undefined) llmPayload.base_url = p.baseUrl
   if (p.model !== undefined) llmPayload.model = p.model
+  if (p.reasoningEffort !== undefined) llmPayload.reasoning_effort = p.reasoningEffort
   if (p.apiKey !== undefined) llmPayload.api_key = p.apiKey
   if (Object.keys(llmPayload).length > 0) body.llm = llmPayload
   const asrPayload: Record<string, unknown> = {}
@@ -1273,7 +1465,8 @@ function registerSettingsIpc(): void {
       await ensureDesktopSession(driveMode)
       if (desktopState.driveMode !== driveMode) throw new Error(desktopState.lastError || '模式切换失败')
     }
-    if (Object.keys(prefs).length) preferencesStore.update(prefs)
+    const prefPatch = driveMode !== undefined ? { ...prefs, driveMode } : prefs
+    if (Object.keys(prefPatch).length) preferencesStore.update(prefPatch)
     pushPreferencesToHelper()
     return await settingsSnapshot()
   })
@@ -1296,7 +1489,63 @@ function registerSettingsIpc(): void {
     if (p.apiKey !== undefined) credPatch.llmToken = p.apiKey.trim()
     if (p.asrKey !== undefined) credPatch.asrToken = p.asrKey.trim()
     if (Object.keys(credPatch).length > 0) credentialStore.update(credPatch)
+    if (p.apiKey !== undefined) {
+      const activeId = providerStore.getActiveId()
+      if (activeId) credentialStore.setProviderToken(activeId, p.apiKey)
+    }
     return await settingsSnapshot() // write -> read back
+  })
+  ipcMain.handle('settings:providers-upsert', async (event, patch: unknown) => {
+    requireSettings(event)
+    const p = validateProviderUpsert(patch)
+    const saved = providerStore.upsert({
+      id: p.id,
+      name: p.name,
+      dialect: p.dialect,
+      baseUrl: p.baseUrl,
+      model: p.model,
+      reasoningEffort: p.reasoningEffort,
+      activate: p.activate,
+    })
+    if (p.clearApiKey) {
+      credentialStore.setProviderToken(saved.id, '')
+    } else if (p.apiKey !== undefined && p.apiKey.trim().length > 0) {
+      credentialStore.setProviderToken(saved.id, p.apiKey.trim())
+    }
+    if (providerStore.getActiveId() === saved.id && backendSupervisor.port && managedToken) {
+      await applyProviderToBackend(saved, credentialStore.getProviderToken(saved.id))
+    }
+    return await settingsSnapshot()
+  })
+  ipcMain.handle('settings:providers-activate', async (event, rawId: unknown) => {
+    requireSettings(event)
+    const id = validateProviderId(rawId)
+    const target = providerStore.activate(id)
+    if (backendSupervisor.port && managedToken) {
+      await applyProviderToBackend(target, credentialStore.getProviderToken(target.id))
+    }
+    return await settingsSnapshot()
+  })
+  ipcMain.handle('settings:providers-delete', async (event, rawId: unknown) => {
+    requireSettings(event)
+    const id = validateProviderId(rawId)
+    const prevActiveId = providerStore.getActiveId()
+    const { nextActive } = providerStore.remove(id)
+    credentialStore.deleteProviderToken(id)
+    if (prevActiveId === id && backendSupervisor.port && managedToken) {
+      if (nextActive) {
+        await applyProviderToBackend(nextActive, credentialStore.getProviderToken(nextActive.id))
+      } else {
+        await applyRuntime({ apiKey: '' })
+        credentialStore.update({ llmToken: '' })
+      }
+    }
+    return await settingsSnapshot()
+  })
+  ipcMain.handle('settings:providers-test', async (event, input: unknown) => {
+    requireSettings(event)
+    const validated = validateProviderTest(input)
+    return await testProviderConnection(validated)
   })
   ipcMain.handle('settings:request-permission', async (event, kind: unknown) => {
     requireSettings(event)

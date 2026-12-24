@@ -1262,6 +1262,261 @@ body.ink-body {
   padding-top: 4px;
 }
 
+/* ── Model Provider Profiles ─────────────────────────────────────────── */
+
+.ms-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ms-provider-empty {
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--ms-hairline);
+  background: var(--ms-bg-card);
+  color: var(--ms-text-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.ms-provider-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--ms-hairline);
+  background: var(--ms-bg-card);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.ms-provider-card:hover {
+  border-color: color-mix(in srgb, var(--ms-text-muted) 45%, var(--ms-hairline));
+}
+
+.ms-provider-card.is-active {
+  border-color: color-mix(in srgb, var(--ms-indigo) 55%, var(--ms-hairline));
+  background: color-mix(in srgb, var(--ms-indigo) 6%, var(--ms-bg-card));
+}
+
+.ms-provider-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ms-provider-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ms-provider-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ms-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-provider-badge {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ms-text-muted);
+  border: 1px solid var(--ms-hairline);
+  background: var(--ms-bg-window);
+  border-radius: 999px;
+  padding: 1px 7px;
+  line-height: 1.4;
+}
+
+.ms-provider-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.ms-provider-dot.is-ready-active {
+  background: #10b981;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #10b981 24%, transparent);
+}
+
+.ms-provider-dot.is-ready {
+  background: #34d399;
+}
+
+.ms-provider-dot.is-missing {
+  background: transparent;
+  border: 1.5px solid #f59e0b;
+}
+
+.ms-provider-active-pill {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ms-indigo);
+  background: color-mix(in srgb, var(--ms-indigo) 12%, transparent);
+  border-radius: 999px;
+  padding: 1px 7px;
+  line-height: 1.4;
+}
+
+.ms-provider-sub {
+  font-size: 11px;
+  color: var(--ms-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-provider-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ms-btn-danger-link {
+  border: none;
+  background: transparent;
+  color: #ef4444;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ms-btn-danger-link:hover:not(:disabled) {
+  background: color-mix(in srgb, #ef4444 10%, transparent);
+}
+
+.ms-btn-danger-link:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ms-provider-add {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px dashed color-mix(in srgb, var(--ms-text-muted) 45%, var(--ms-hairline));
+  background: transparent;
+  color: var(--ms-text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.ms-provider-add:hover {
+  border-color: var(--ms-indigo);
+  background: color-mix(in srgb, var(--ms-indigo) 5%, transparent);
+}
+
+/* ── Provider Add / Edit Modal ───────────────────────────────────────── */
+
+.ms-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 1000;
+}
+
+.ms-modal-card {
+  width: 100%;
+  max-width: 490px;
+  border-radius: 14px;
+  border: 1px solid var(--ms-hairline);
+  background: var(--ms-bg-card);
+  box-shadow: 0 22px 48px rgba(15, 23, 42, 0.22);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.ms-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 15px;
+  font-size: 13.5px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--ms-hairline);
+}
+
+.ms-modal-body {
+  display: flex;
+  flex-direction: column;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.ms-modal-hint {
+  border-bottom: 1px solid var(--ms-hairline);
+  background: color-mix(in srgb, var(--ms-bg-window) 65%, transparent);
+}
+
+.ms-provider-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  font-size: 12.5px;
+  color: var(--ms-text);
+  cursor: pointer;
+}
+
+.ms-modal-feedback {
+  margin: 0 13px 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.ms-modal-feedback.is-ok {
+  color: #047857;
+  background: color-mix(in srgb, #10b981 12%, transparent);
+  border: 1px solid color-mix(in srgb, #10b981 30%, transparent);
+}
+
+.ms-modal-feedback.is-err {
+  color: #b91c1c;
+  background: color-mix(in srgb, #ef4444 10%, transparent);
+  border: 1px solid color-mix(in srgb, #ef4444 28%, transparent);
+}
+
+.ms-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--ms-hairline);
+  background: color-mix(in srgb, var(--ms-bg-window) 65%, transparent);
+}
+
+.ms-modal-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .ms-perm-row {
   padding: 11px 13px;
 }

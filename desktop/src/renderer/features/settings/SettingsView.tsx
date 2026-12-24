@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { uiText } from '../../i18n'
 import { canonicalShortcutFromEvent } from './shortcutRecord'
+import { ProvidersSection } from './ProvidersSection'
 import {
   BarIcon,
   BrushIcon,
@@ -84,7 +85,6 @@ export function SettingsView(): React.JSX.Element {
   const [snap, setSnap] = useState<SettingsSnapshot | null>(null)
   const [prefs, setPrefs] = useState<Preferences | null>(null)
   const [extras, setExtras] = useState<UiExtras | null>(null)
-  const [llm, setLlm] = useState({ dialect: 'deepseek', baseUrl: '', model: '', apiKey: '' })
   const [asr, setAsr] = useState({ mode: 'local', endpoint: '', model: '', apiKey: '' })
   const [shortcuts, setShortcuts] = useState<Record<string, string>>({})
   const [recording, setRecording] = useState<string | null>(null)
@@ -127,12 +127,6 @@ export function SettingsView(): React.JSX.Element {
     setSnap(s)
     setPrefs({ ...s.preferences })
     setExtras({ ...s.extras })
-    setLlm({
-      dialect: s.runtime?.dialect || 'deepseek',
-      baseUrl: s.runtime?.baseUrl ?? '',
-      model: s.runtime?.model ?? '',
-      apiKey: '',
-    })
     setAsr({
       mode: s.runtime?.asrMode === 'http' ? 'http' : 'local',
       endpoint: s.runtime?.asrEndpoint ?? '',
@@ -183,21 +177,16 @@ export function SettingsView(): React.JSX.Element {
     }
   }
 
-  async function saveApiAndSpeech(clear?: 'llm' | 'asr'): Promise<void> {
+  async function saveApiAndSpeech(clear?: 'asr'): Promise<void> {
     if (!snap || !prefs || !extras) return
     setSaving(true)
     setBanner(null)
     try {
       const runtimePatch: Record<string, unknown> = {
-        dialect: llm.dialect,
-        baseUrl: llm.baseUrl,
-        model: llm.model,
         asrMode: asr.mode,
         asrEndpoint: asr.endpoint,
         asrModel: asr.model,
       }
-      if (clear === 'llm') runtimePatch.apiKey = ''
-      else if (llm.apiKey.trim().length > 0) runtimePatch.apiKey = llm.apiKey.trim()
       if (clear === 'asr') runtimePatch.asrKey = ''
       else if (asr.apiKey.trim().length > 0) runtimePatch.asrKey = asr.apiKey.trim()
       await window.settingsApi.updatePreferences({ speechEngine: prefs.speechEngine })
@@ -233,7 +222,6 @@ export function SettingsView(): React.JSX.Element {
     )
   }
 
-  const isHTTP = ['deepseek', 'dashscope', 'openai', 'qwen4'].includes(llm.dialect)
   const unsupported = snap.unsupported
 
   const navItems: Array<{ id: SectionTab; label: string; color: string; icon: React.JSX.Element }> = [
@@ -270,67 +258,15 @@ export function SettingsView(): React.JSX.Element {
 
         {tab === 'api' && (
           <>
-            <div className="ms-group">
-              <div className="ms-group-title">{t('api.llmSection')}</div>
-              <div className="ms-group-box">
-                <div className="ms-form-row">
-                  <span className="ms-form-label">{t('api.protocol')}</span>
-                  <div className="ms-segmented">
-                    {[
-                      { id: 'deepseek', label: 'HTTP VLM' },
-                      { id: 'dashscope', label: 'DashScope' },
-                      { id: 'openai_realtime', label: 'OpenAI Realtime' },
-                      { id: 'gemini_live', label: 'Gemini Live' },
-                    ].map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        className={llm.dialect === opt.id ? 'is-active' : ''}
-                        onClick={() => setLlm({ ...llm, dialect: opt.id })}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="ms-form-row">
-                  <span className="ms-form-label">{isHTTP ? t('api.baseUrl') : t('api.wsUrl')}</span>
-                  <input
-                    className="ms-form-input ms-mono"
-                    value={llm.baseUrl}
-                    placeholder="https://api.example.com/v1"
-                    onChange={(e) => setLlm({ ...llm, baseUrl: e.target.value })}
-                  />
-                </div>
-                <div className="ms-form-row">
-                  <span className="ms-form-label">{isHTTP ? t('api.visionModel') : t('api.realtimeModel')}</span>
-                  <input
-                    className="ms-form-input ms-mono"
-                    value={llm.model}
-                    placeholder="your-vision-model"
-                    onChange={(e) => setLlm({ ...llm, model: e.target.value })}
-                  />
-                </div>
-                <div className="ms-form-row">
-                  <span className="ms-form-label">API Key</span>
-                  <div className="ms-form-inline">
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      className="ms-form-input ms-mono"
-                      value={llm.apiKey}
-                      placeholder={snap.runtime?.hasApiKey ? t('api.savedReplace') : t('api.apiKey')}
-                      onChange={(e) => setLlm({ ...llm, apiKey: e.target.value })}
-                    />
-                    {snap.runtime?.hasApiKey && (
-                      <button type="button" className="ms-btn-secondary" onClick={() => void saveApiAndSpeech('llm')}>
-                        {t('api.clear')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <ProvidersSection
+              lang={lang}
+              providers={snap.providers}
+              onUpdated={(next, msg) => {
+                apply(next)
+                if (msg) setBanner({ text: msg, ok: true })
+              }}
+              onError={(msg) => setBanner({ text: msg, ok: false })}
+            />
 
             <div className="ms-group">
               <div className="ms-group-title">{t('api.asrSection')}</div>

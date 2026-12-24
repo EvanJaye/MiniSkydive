@@ -41,12 +41,18 @@ public final class MicCaptureEngine {
     private var recentRouteChangeTimestamps: [TimeInterval] = []
     private var restartGeneration: UInt64 = 0
     private var isRestartScheduled: Bool = false
+    private var isStarting: Bool = false
+    private var desiredRunning: Bool = false
+    private var tapInstalled: Bool = false
     private let lock = NSLock()
+    /// Serializes blocking CoreAudio / VoiceProcessingIO operations off the main thread
+    /// so control-v1 requests like `live.set` never stall `@MainActor`.
+    private let lifecycleQueue = DispatchQueue(label: "ai.miniskydive.mic.lifecycle", qos: .userInitiated)
 
     public var isRestarting: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return isRestartScheduled
+        return isRestartScheduled || isStarting
     }
 
     public init() {
@@ -66,7 +72,7 @@ public final class MicCaptureEngine {
 
     public func start() {
         lock.lock()
-        if isRunning || isRestartScheduled {
+        if desiredRunning && (isRunning || isStarting || isRestartScheduled) {
             lock.unlock()
             return
         }
@@ -74,10 +80,12 @@ public final class MicCaptureEngine {
         let status = AVCaptureDevice.authorizationStatus(for: .audio)
         switch status {
         case .denied, .restricted:
+            desiredRunning = false
             lock.unlock()
             onError?("Microphone permission denied — enable MiniSkydive in System Settings → Privacy & Security → Microphone")
             return
         case .notDetermined:
+            desiredRunning = true
             if isRequestingPermission {
                 lock.unlock()
                 return
@@ -88,10 +96,14 @@ public final class MicCaptureEngine {
                 guard let self else { return }
                 self.lock.lock()
                 self.isRequestingPermission = false
+                let stillWanted = self.desiredRunning
                 self.lock.unlock()
-                if granted {
-                    DispatchQueue.main.async { self.start() }
-                } else {
+                if granted && stillWanted {
+                    self.start()
+                } else if !granted {
+                    self.lock.lock()
+                    self.desiredRunning = false
+                    self.lock.unlock()
                     self.onError?("Microphone permission denied — enable MiniSkydive in System Settings → Privacy & Security → Microphone")
                 }
             }
@@ -102,26 +114,71 @@ public final class MicCaptureEngine {
             break
         }
 
-        let started = startEngineLocked(useAEC: echoCancellation && !aecDisabledByFallback)
-        if !started && echoCancellation && !aecDisabledByFallback {
-            NSLog("MiniSkydive: Retrying microphone capture without VoiceProcessingIO")
-            aecDisabledByFallback = true
-            _ = startEngineLocked(useAEC: false)
+        desiredRunning = true
+        if isRunning || isStarting || isRestartScheduled {
+            lock.unlock()
+            return
         }
-        let ok = isRunning
+        isStarting = true
+        let useAECInitial = echoCancellation && !aecDisabledByFallback
         lock.unlock()
-        if !ok {
-            onError?("Microphone engine failed to start — check System Settings → Sound → Input")
+
+        lifecycleQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let shouldStart = self.desiredRunning && !self.isRunning && !self.isRestartScheduled
+            let useAEC = self.echoCancellation && !self.aecDisabledByFallback && useAECInitial
+            if !shouldStart {
+                self.isStarting = false
+                self.lock.unlock()
+                return
+            }
+            self.lock.unlock()
+
+            var started = self.startEngineOnQueue(useAEC: useAEC)
+            if !started && useAEC {
+                self.lock.lock()
+                let stillWanted = self.desiredRunning
+                if stillWanted { self.aecDisabledByFallback = true }
+                self.lock.unlock()
+                if stillWanted {
+                    NSLog("MiniSkydive: Retrying microphone capture without VoiceProcessingIO")
+                    started = self.startEngineOnQueue(useAEC: false)
+                }
+            }
+
+            self.lock.lock()
+            self.isStarting = false
+            self.isRunning = started
+            let shouldStopNow = started && !self.desiredRunning
+            let stillWanted = self.desiredRunning
+            self.lock.unlock()
+
+            if shouldStopNow {
+                self.stopEngineOnQueue()
+                self.lock.lock()
+                self.isRunning = false
+                self.lock.unlock()
+            } else if !started && stillWanted {
+                self.onError?("Microphone engine failed to start — check System Settings → Sound → Input")
+            }
         }
     }
 
-    private func startEngineLocked(useAEC: Bool) -> Bool {
-        if let obs = configChangeObserver {
-            NotificationCenter.default.removeObserver(obs)
-            configChangeObserver = nil
-        }
+    private func startEngineOnQueue(useAEC: Bool) -> Bool {
+        lock.lock()
+        let oldObs = configChangeObserver
+        configChangeObserver = nil
         isRestartScheduled = false
+        lock.unlock()
+        if let obs = oldObs {
+            NotificationCenter.default.removeObserver(obs)
+        }
         let inputNode = engine.inputNode
+        if tapInstalled {
+            inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
         if engine.isRunning {
             engine.stop()
         }
@@ -172,6 +229,7 @@ public final class MicCaptureEngine {
         inputNode.installTap(onBus: 0, bufferSize: tapBufferFrames, format: tapFormat) { [weak self] buffer, _ in
             self?.processInputBuffer(buffer)
         }
+        tapInstalled = true
 
         do {
             if voiceProcessingActive {
@@ -181,27 +239,47 @@ public final class MicCaptureEngine {
             }
             engine.prepare()
             try engine.start()
-            isRunning = true
-            lastEngineStartAt = ProcessInfo.processInfo.systemUptime
-            configChangeObserver = NotificationCenter.default.addObserver(
+            let now = ProcessInfo.processInfo.systemUptime
+            let obs = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange,
                 object: engine,
                 queue: .main
             ) { [weak self] _ in
                 self?.handleAudioRouteChange()
             }
+            lock.lock()
+            lastEngineStartAt = now
+            configChangeObserver = obs
+            lock.unlock()
             return true
         } catch {
             inputNode.removeTap(onBus: 0)
+            tapInstalled = false
             engine.stop()
-            isRunning = false
             return false
+        }
+    }
+
+    private func stopEngineOnQueue() {
+        lock.lock()
+        let oldObs = configChangeObserver
+        configChangeObserver = nil
+        lock.unlock()
+        if let obs = oldObs {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        if engine.isRunning {
+            engine.stop()
         }
     }
 
     private func handleAudioRouteChange() {
         lock.lock()
-        guard isRunning else {
+        guard desiredRunning, isRunning else {
             lock.unlock()
             return
         }
@@ -224,22 +302,23 @@ public final class MicCaptureEngine {
         restartGeneration &+= 1
         let gen = restartGeneration
         isRestartScheduled = true
-        if let obs = configChangeObserver {
-            NotificationCenter.default.removeObserver(obs)
-            configChangeObserver = nil
-        }
-        engine.inputNode.removeTap(onBus: 0)
-        if engine.isRunning {
-            engine.stop()
-        }
         isRunning = false
+        let oldObs = configChangeObserver
+        configChangeObserver = nil
         lock.unlock()
+
+        if let obs = oldObs {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        lifecycleQueue.async { [weak self] in
+            self?.stopEngineOnQueue()
+        }
 
         NSLog("MiniSkydive: Audio hardware configuration changed; restarting microphone stream in %.2fs", delay)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             self.lock.lock()
-            let shouldProceed = self.isRestartScheduled && (self.restartGeneration == gen)
+            let shouldProceed = self.desiredRunning && self.isRestartScheduled && (self.restartGeneration == gen)
             if shouldProceed { self.isRestartScheduled = false }
             self.lock.unlock()
             if shouldProceed {
@@ -249,34 +328,59 @@ public final class MicCaptureEngine {
     }
 
     private func fallbackToRawMic() {
-        DispatchQueue.main.async { [weak self] in
+        lifecycleQueue.async { [weak self] in
             guard let self else { return }
             self.lock.lock()
-            guard self.isRunning, self.voiceProcessingActive, !self.aecDisabledByFallback else {
+            guard self.desiredRunning, self.isRunning, self.voiceProcessingActive, !self.aecDisabledByFallback else {
                 self.lock.unlock()
                 return
             }
             NSLog("MiniSkydive: VoiceProcessingIO delivered silent zeros; switching automatically to raw microphone")
             self.aecDisabledByFallback = true
             self.isRunning = false
-            _ = self.startEngineLocked(useAEC: false)
+            self.isStarting = true
             self.lock.unlock()
+
+            let started = self.startEngineOnQueue(useAEC: false)
+
+            self.lock.lock()
+            self.isStarting = false
+            self.isRunning = started
+            let shouldStopNow = started && !self.desiredRunning
+            self.lock.unlock()
+
+            if shouldStopNow {
+                self.stopEngineOnQueue()
+                self.lock.lock()
+                self.isRunning = false
+                self.lock.unlock()
+            }
         }
     }
 
     public func stop() {
         lock.lock()
-        defer { lock.unlock() }
+        desiredRunning = false
+        isStarting = false
         restartGeneration &+= 1
         isRestartScheduled = false
-        if let obs = configChangeObserver {
+        let oldObs = configChangeObserver
+        configChangeObserver = nil
+        lock.unlock()
+        if let obs = oldObs {
             NotificationCenter.default.removeObserver(obs)
-            configChangeObserver = nil
         }
-        guard isRunning else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        isRunning = false
+        lifecycleQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let stillStopped = !self.desiredRunning
+            self.lock.unlock()
+            guard stillStopped else { return }
+            self.stopEngineOnQueue()
+            self.lock.lock()
+            self.isRunning = false
+            self.lock.unlock()
+        }
     }
 
     private func configureConverter(for input: AVAudioFormat) {

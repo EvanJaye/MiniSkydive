@@ -7,6 +7,9 @@ import type {
   PermissionKind,
   Preferences,
   ProbeResult,
+  ProviderTestInput,
+  ProviderTestResult,
+  ProviderUpsertPatch,
   RuntimeConfigPatch,
   DeviceView,
   DevicePatch,
@@ -102,6 +105,14 @@ const settingsApi: SettingsApi = {
     ipcRenderer.invoke('settings:update-credentials', patch) as Promise<SettingsSnapshot>,
   updateRuntime: (patch: RuntimeConfigPatch) =>
     ipcRenderer.invoke('settings:update-runtime', patch) as Promise<SettingsSnapshot>,
+  upsertProvider: (patch: ProviderUpsertPatch) =>
+    ipcRenderer.invoke('settings:providers-upsert', patch) as Promise<SettingsSnapshot>,
+  deleteProvider: (id: string) =>
+    ipcRenderer.invoke('settings:providers-delete', id) as Promise<SettingsSnapshot>,
+  activateProvider: (id: string) =>
+    ipcRenderer.invoke('settings:providers-activate', id) as Promise<SettingsSnapshot>,
+  testProvider: (input: ProviderTestInput) =>
+    ipcRenderer.invoke('settings:providers-test', input) as Promise<ProviderTestResult>,
   requestPermission: (kind: PermissionKind) =>
     ipcRenderer.invoke('settings:request-permission', kind) as Promise<void>,
   refreshPermissions: () => ipcRenderer.invoke('settings:refresh-permissions') as Promise<void>,

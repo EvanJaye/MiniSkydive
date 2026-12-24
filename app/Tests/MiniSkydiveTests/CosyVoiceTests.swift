@@ -155,4 +155,83 @@ struct CosyVoiceTests {
             } catch {}
         }
     }
+
+    @Test func consecutiveRepliesKeepOutputAndAdaptiveTarget() {
+        let output = CosyVoice.Output()
+        let packet = Data(repeating: 1, count: 4410)
+        var lastReplyTarget = 400
+        for _ in 0..<3 {
+            let reply = output.begin(isPrompt: false)
+            #expect(reply.targetMS == lastReplyTarget)
+            _ = reply.push(packet, now: 0)
+            _ = reply.push(packet, now: 0.8)
+            #expect(reply.targetMS >= lastReplyTarget)
+            lastReplyTarget = reply.targetMS
+            output.finish(reply)
+            #expect(output.current == nil)
+
+            let prompt = output.begin(isPrompt: true)
+            #expect(prompt.targetMS == 100)
+            _ = prompt.push(packet, now: 0)
+            output.finish(prompt)
+            #expect(output.current == nil)
+        }
+        let final = output.begin(isPrompt: false)
+        #expect(final.targetMS == lastReplyTarget)
+        output.finish(final)
+    }
+
+    @Test func rapidStopAndRestartIgnoresStaleCompletions() {
+        let output = CosyVoice.Output()
+        for _ in 0..<10 {
+            let first = output.begin(isPrompt: false)
+            output.stop()
+            #expect(output.current == nil)
+
+            let second = output.begin(isPrompt: false)
+            // A late completion for the stopped playback must not clear the new one.
+            output.finish(first)
+            #expect(output.current === second)
+
+            output.stop()
+            #expect(output.current == nil)
+            // Stopping an already stopped playback is idempotent.
+            output.finish(second)
+            #expect(output.current == nil)
+        }
+    }
+
+    @Test func simulatedBackendDisconnectAbortsExchangeAndNextAttemptSucceeds() async throws {
+        let voice = CosyVoice()
+        var sendCount = 0
+        do {
+            try await voice.exchange("测试", send: { _ in sendCount += 1 }, receive: {
+                if sendCount == 1 {
+                    return .string(#"{"header":{"event":"task-started"}}"#)
+                }
+                throw URLError(.networkConnectionLost)
+            }, audio: { _ in })
+            Issue.record("Expected the simulated disconnect to throw")
+        } catch is URLError {
+            // Expected: the backend disconnected after task-started.
+        }
+        #expect(sendCount == 3)
+
+        var messages: [URLSessionWebSocketTask.Message] = [
+            .string(#"{"header":{"event":"task-started"}}"#),
+            .data(Data([1, 2])),
+            .string(#"{"header":{"event":"task-finished"}}"#),
+        ]
+        var actions: [String] = []
+        var audio = Data()
+        try await voice.exchange("测试", send: { json in
+            let root = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            let header = try #require(root["header"] as? [String: String])
+            actions.append(header["action"] ?? "")
+        }, receive: {
+            messages.removeFirst()
+        }, audio: { audio.append($0) })
+        #expect(actions == ["run-task", "continue-task", "finish-task"])
+        #expect(audio == Data([1, 2]))
+    }
 }

@@ -216,18 +216,22 @@ class UnifiedDualModeLLM:
             "max_tokens": self.cfg.reflect_max_tokens,
             "response_format": {"type": "json_object"},
         }
+        effort = (self.cfg.reflect_reasoning_effort or "low").strip().lower()
+        thinking_enabled = effort != "off"
         if self.cfg.dialect.lower() == "dashscope":
-            payload["enable_thinking"] = True
-            payload["reasoning_effort"] = self.cfg.reflect_reasoning_effort
+            payload["enable_thinking"] = thinking_enabled
+            if thinking_enabled:
+                payload["reasoning_effort"] = effort
         elif self._supports_template_kwargs():
             template_kwargs: dict[str, Any] = {
-                "enable_thinking": True,
-                "reasoning_effort": self.cfg.reflect_reasoning_effort,
+                "enable_thinking": thinking_enabled,
             }
+            if thinking_enabled:
+                template_kwargs["reasoning_effort"] = effort
             if self.cfg.dialect.lower() == "deepseek":
-                template_kwargs["thinking_mode"] = "thinking"
-            else:
-                payload["reasoning_effort"] = self.cfg.reflect_reasoning_effort
+                template_kwargs["thinking_mode"] = "thinking" if thinking_enabled else "chat"
+            elif thinking_enabled:
+                payload["reasoning_effort"] = effort
             payload["chat_template_kwargs"] = template_kwargs
         return payload
 

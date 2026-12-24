@@ -106,6 +106,7 @@ export interface RuntimePatch {
   dialect?: string
   baseUrl?: string
   model?: string
+  reasoningEffort?: string
   apiKey?: string
   asrMode?: string
   asrEndpoint?: string
@@ -116,7 +117,17 @@ export interface RuntimePatch {
 
 export function validateRuntimePatch(value: unknown): RuntimePatch {
   if (!isRecord(value)) throw new Error('invalid_params')
-  const stringFields = ['dialect', 'baseUrl', 'model', 'apiKey', 'asrMode', 'asrEndpoint', 'asrModel', 'asrKey']
+  const stringFields = [
+    'dialect',
+    'baseUrl',
+    'model',
+    'reasoningEffort',
+    'apiKey',
+    'asrMode',
+    'asrEndpoint',
+    'asrModel',
+    'asrKey',
+  ]
   const patch: RuntimePatch = {}
   for (const [key, raw] of Object.entries(value)) {
     if (key === 'virtualCursor') {
@@ -130,6 +141,124 @@ export function validateRuntimePatch(value: unknown): RuntimePatch {
     }
   }
   return patch
+}
+
+const VALID_PROVIDER_DIALECTS = new Set([
+  'openai',
+  'dashscope',
+  'qwen4',
+  'deepseek',
+  'openai_realtime',
+  'gemini_live',
+])
+const VALID_REASONING_EFFORTS = new Set(['off', 'low', 'high', 'xhigh'])
+
+export interface ValidatedProviderUpsert {
+  id?: string
+  name: string
+  dialect: 'openai' | 'dashscope' | 'qwen4' | 'deepseek' | 'openai_realtime' | 'gemini_live'
+  baseUrl: string
+  model: string
+  reasoningEffort?: 'off' | 'low' | 'high' | 'xhigh'
+  apiKey?: string
+  clearApiKey?: boolean
+  activate?: boolean
+}
+
+export function validateProviderUpsert(value: unknown): ValidatedProviderUpsert {
+  if (!isRecord(value)) throw new Error('invalid_params')
+  const allowed = new Set([
+    'id',
+    'name',
+    'dialect',
+    'baseUrl',
+    'model',
+    'reasoningEffort',
+    'apiKey',
+    'clearApiKey',
+    'activate',
+  ])
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) throw new Error(`unknown_field:${key}`)
+  }
+  if (typeof value.name !== 'string' || value.name.trim().length === 0) {
+    throw new Error('invalid_field:name')
+  }
+  if (typeof value.dialect !== 'string' || !VALID_PROVIDER_DIALECTS.has(value.dialect)) {
+    throw new Error('invalid_field:dialect')
+  }
+  if (typeof value.baseUrl !== 'string') throw new Error('invalid_field:baseUrl')
+  if (typeof value.model !== 'string') throw new Error('invalid_field:model')
+  if (value.id !== undefined && (typeof value.id !== 'string' || value.id.trim().length === 0)) {
+    throw new Error('invalid_field:id')
+  }
+  if (
+    value.reasoningEffort !== undefined &&
+    (typeof value.reasoningEffort !== 'string' || !VALID_REASONING_EFFORTS.has(value.reasoningEffort))
+  ) {
+    throw new Error('invalid_field:reasoningEffort')
+  }
+  if (value.apiKey !== undefined && typeof value.apiKey !== 'string') {
+    throw new Error('invalid_field:apiKey')
+  }
+  if (value.clearApiKey !== undefined && typeof value.clearApiKey !== 'boolean') {
+    throw new Error('invalid_field:clearApiKey')
+  }
+  if (value.activate !== undefined && typeof value.activate !== 'boolean') {
+    throw new Error('invalid_field:activate')
+  }
+  return {
+    ...(value.id !== undefined ? { id: value.id.trim() } : {}),
+    name: value.name.trim(),
+    dialect: value.dialect as ValidatedProviderUpsert['dialect'],
+    baseUrl: value.baseUrl.trim(),
+    model: value.model.trim(),
+    ...(value.reasoningEffort !== undefined
+      ? { reasoningEffort: value.reasoningEffort as ValidatedProviderUpsert['reasoningEffort'] }
+      : {}),
+    ...(value.apiKey !== undefined ? { apiKey: value.apiKey } : {}),
+    ...(value.clearApiKey !== undefined ? { clearApiKey: value.clearApiKey } : {}),
+    ...(value.activate !== undefined ? { activate: value.activate } : {}),
+  }
+}
+
+export function validateProviderId(value: unknown): string {
+  if (typeof value !== 'string' || value.trim().length === 0) throw new Error('invalid_params')
+  return value.trim()
+}
+
+export interface ValidatedProviderTest {
+  id?: string
+  dialect: 'openai' | 'dashscope' | 'qwen4' | 'deepseek' | 'openai_realtime' | 'gemini_live'
+  baseUrl: string
+  model: string
+  apiKey?: string
+}
+
+export function validateProviderTest(value: unknown): ValidatedProviderTest {
+  if (!isRecord(value)) throw new Error('invalid_params')
+  const allowed = new Set(['id', 'dialect', 'baseUrl', 'model', 'apiKey'])
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) throw new Error(`unknown_field:${key}`)
+  }
+  if (typeof value.dialect !== 'string' || !VALID_PROVIDER_DIALECTS.has(value.dialect)) {
+    throw new Error('invalid_field:dialect')
+  }
+  if (typeof value.baseUrl !== 'string') throw new Error('invalid_field:baseUrl')
+  if (typeof value.model !== 'string') throw new Error('invalid_field:model')
+  if (value.id !== undefined && (typeof value.id !== 'string' || value.id.trim().length === 0)) {
+    throw new Error('invalid_field:id')
+  }
+  if (value.apiKey !== undefined && typeof value.apiKey !== 'string') {
+    throw new Error('invalid_field:apiKey')
+  }
+  return {
+    ...(value.id !== undefined ? { id: value.id.trim() } : {}),
+    dialect: value.dialect as ValidatedProviderTest['dialect'],
+    baseUrl: value.baseUrl.trim(),
+    model: value.model.trim(),
+    ...(value.apiKey !== undefined ? { apiKey: value.apiKey } : {}),
+  }
 }
 
 export interface CredentialPatch {

@@ -191,10 +191,65 @@ export interface Preferences {
   speechEngine: string
 }
 
+export type ProviderDialect =
+  | 'openai'
+  | 'dashscope'
+  | 'qwen4'
+  | 'deepseek'
+  | 'openai_realtime'
+  | 'gemini_live'
+
+export type ReasoningEffort = 'off' | 'low' | 'high' | 'xhigh'
+
+export interface ModelProviderProfile {
+  id: string
+  name: string
+  dialect: ProviderDialect
+  baseUrl: string
+  model: string
+  reasoningEffort?: ReasoningEffort
+  createdAt: number
+  updatedAt: number
+}
+
+export interface ModelProviderView extends ModelProviderProfile {
+  hasApiKey: boolean
+  isActive: boolean
+}
+
+export interface ProviderUpsertPatch {
+  id?: string
+  name: string
+  dialect: ProviderDialect
+  baseUrl: string
+  model: string
+  reasoningEffort?: ReasoningEffort
+  /** Submitted once, never returned back to Renderer. Empty on edit keeps the existing key. */
+  apiKey?: string
+  clearApiKey?: boolean
+  activate?: boolean
+}
+
+export interface ProviderTestInput {
+  id?: string
+  dialect: ProviderDialect
+  baseUrl: string
+  model: string
+  apiKey?: string
+}
+
+export interface ProviderTestResult {
+  ok: boolean
+  latencyMs: number
+  message: string
+  models?: string[]
+}
+
 export interface RuntimeConfigView {
   dialect: string
   baseUrl: string
   model: string
+  reasoningEffort?: string
   hasApiKey: boolean
   asrMode: string
   asrEndpoint: string
@@ -207,6 +262,7 @@ export interface RuntimeConfigPatch {
   dialect?: string
   baseUrl?: string
   model?: string
+  reasoningEffort?: string
   /** Submitted once, never returned back to Renderer. */
   apiKey?: string
   asrMode?: string
@@ -220,6 +276,8 @@ export interface SettingsSnapshot {
   preferences: Preferences
   extras: UiExtras
   runtime: RuntimeConfigView | null
+  providers: ModelProviderView[]
+  activeProviderId: string | null
   credentials: { hasLLMToken: boolean; hasASRToken: boolean }
   permissions: PermissionsSnapshot
   shortcuts: Record<string, string>
@@ -237,6 +295,10 @@ export interface SettingsApi {
   updateExtras(patch: Partial<UiExtras>): Promise<SettingsSnapshot>
   updateCredentials(patch: { llmToken?: string; asrToken?: string }): Promise<SettingsSnapshot>
   updateRuntime(patch: RuntimeConfigPatch): Promise<SettingsSnapshot>
+  upsertProvider(patch: ProviderUpsertPatch): Promise<SettingsSnapshot>
+  deleteProvider(id: string): Promise<SettingsSnapshot>
+  activateProvider(id: string): Promise<SettingsSnapshot>
+  testProvider(input: ProviderTestInput): Promise<ProviderTestResult>
   requestPermission(kind: PermissionKind): Promise<void>
   refreshPermissions(): Promise<void>
   openSystemSettings(kind: PermissionKind): Promise<void>

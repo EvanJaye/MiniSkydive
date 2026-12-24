@@ -325,6 +325,7 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
                     "dialect": rt.cfg.llm.dialect,
                     "base_url": rt.cfg.llm.base_url,
                     "model": rt.cfg.llm.model,
+                    "reasoning_effort": rt.cfg.llm.reflect_reasoning_effort,
                     "has_api_key": bool(rt.cfg.llm.api_key()),
                     "realtime_provider": resolve_realtime_provider(rt.cfg.llm),
                 },
@@ -355,6 +356,8 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
             ("token", "api_key"),
             ("api_key", "api_key"),
             ("dialect", "dialect"),
+            ("reasoning_effort", "reasoning_effort"),
+            ("reflect_reasoning_effort", "reasoning_effort"),
         ):
             if dst_k not in llm_in and isinstance(body.get(src_k), str):
                 llm_in[dst_k] = body[src_k]
@@ -403,6 +406,10 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
                     pass
             if isinstance(llm_in.get("dialect"), str) and llm_in["dialect"].strip():
                 r.cfg.llm.dialect = llm_in["dialect"].strip()
+            if isinstance(llm_in.get("reasoning_effort"), str):
+                eff = llm_in["reasoning_effort"].strip().lower()
+                if eff in ("off", "low", "high", "xhigh"):
+                    r.cfg.llm.reflect_reasoning_effort = eff
             if isinstance(llm_in.get("base_url"), str) and _clean_ascii_field(llm_in["base_url"]):
                 r.cfg.llm.base_url = _clean_ascii_field(llm_in["base_url"]).rstrip("/")
                 if hasattr(r.llm, "_dedup_checked"):

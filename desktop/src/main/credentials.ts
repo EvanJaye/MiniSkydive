@@ -21,6 +21,7 @@ import { dirname } from 'node:path'
 export interface CredentialFields {
   llmToken: string
   asrToken: string
+  providerTokens?: Record<string, string>
 }
 
 export interface CredentialSummary {
@@ -28,13 +29,13 @@ export interface CredentialSummary {
   hasASRToken: boolean
 }
 
-const LEGACY_KEY_MAP: Record<string, keyof CredentialFields> = {
+const LEGACY_KEY_MAP: Record<string, 'llmToken' | 'asrToken'> = {
   vision_llm_api_key: 'llmToken',
   remote_asr_api_key: 'asrToken',
 }
 
 export function emptyCredentialFields(): CredentialFields {
-  return { llmToken: '', asrToken: '' }
+  return { llmToken: '', asrToken: '', providerTokens: {} }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -63,9 +64,17 @@ export class CredentialStore {
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.filePath, 'utf8'))
       if (!isRecord(parsed)) return emptyCredentialFields()
+      const rawTokens = isRecord(parsed.providerTokens) ? parsed.providerTokens : {}
+      const providerTokens: Record<string, string> = {}
+      for (const [k, v] of Object.entries(rawTokens)) {
+        if (typeof v === 'string' && v.trim().length > 0) {
+          providerTokens[k] = v.trim()
+        }
+      }
       return {
         llmToken: typeof parsed.llmToken === 'string' ? parsed.llmToken : '',
         asrToken: typeof parsed.asrToken === 'string' ? parsed.asrToken : '',
+        providerTokens,
       }
     } catch {
       return emptyCredentialFields()
@@ -85,8 +94,19 @@ export class CredentialStore {
   write(fields: CredentialFields): void {
     this.ensureDirectory()
     const tmp = `${this.filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    const cleanedProviders: Record<string, string> = {}
+    for (const [k, v] of Object.entries(fields.providerTokens ?? {})) {
+      const trimmed = typeof v === 'string' ? v.trim() : ''
+      if (k.trim().length > 0 && trimmed.length > 0) {
+        cleanedProviders[k] = trimmed
+      }
+    }
     const payload = JSON.stringify(
-      { llmToken: fields.llmToken?.trim() ?? '', asrToken: fields.asrToken?.trim() ?? '' },
+      {
+        llmToken: fields.llmToken?.trim() ?? '',
+        asrToken: fields.asrToken?.trim() ?? '',
+        providerTokens: cleanedProviders,
+      },
       null,
       2,
     )
@@ -116,7 +136,34 @@ export class CredentialStore {
     this.write({
       llmToken: patch.llmToken ?? current.llmToken,
       asrToken: patch.asrToken ?? current.asrToken,
+      providerTokens: patch.providerTokens ?? current.providerTokens,
     })
+  }
+
+  getProviderToken(id: string): string {
+    return this.read().providerTokens?.[id] ?? ''
+  }
+
+  hasProviderToken(id: string): boolean {
+    return this.getProviderToken(id).length > 0
+  }
+
+  setProviderToken(id: string, token: string): void {
+    const current = this.read()
+    const nextTokens = { ...(current.providerTokens ?? {}) }
+    const trimmed = token.trim()
+    if (trimmed.length > 0) nextTokens[id] = trimmed
+    else delete nextTokens[id]
+    this.write({ ...current, providerTokens: nextTokens })
+  }
+
+  deleteProviderToken(id: string): void {
+    const current = this.read()
+    const currentTokens = current.providerTokens ?? {}
+    if (!(id in currentTokens)) return
+    const nextTokens = { ...currentTokens }
+    delete nextTokens[id]
+    this.write({ ...current, providerTokens: nextTokens })
   }
 
   clear(): void {
