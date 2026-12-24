@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react'
 import { uiText } from '../../i18n'
 import { canonicalShortcutFromEvent } from './shortcutRecord'
 import { ProvidersSection } from './ProvidersSection'
+import { AsrProvidersSection } from './AsrProvidersSection'
+import { TtsProvidersSection } from './TtsProvidersSection'
 import {
   BarIcon,
   BrushIcon,
@@ -22,14 +24,6 @@ import type {
 
 type SectionTab = 'api' | 'general' | 'permissions' | 'shortcuts'
 
-const KOKORO_VOICES = [
-  'zf_xiaobei', 'zf_xiaoni', 'zf_xiaoxiao', 'zf_xiaoyi',
-  'zm_yunjian', 'zm_yunxi', 'zm_yunxia', 'zm_yunyang',
-  'af_alloy', 'af_aoede', 'af_bella', 'af_heart', 'af_jessica', 'af_kore', 'af_nicole',
-  'af_nova', 'af_river', 'af_sarah', 'af_sky', 'am_adam', 'am_echo', 'am_eric', 'am_fenrir',
-  'am_liam', 'am_michael', 'am_onyx', 'am_puck', 'bf_alice', 'bf_emma', 'bm_daniel', 'bm_george',
-]
-const QWEN_VOICES = ['Vivian', 'Serena', 'Uncle_Fu', 'Ryan', 'Aiden', 'Ono_Anna', 'Sohee', 'Eric', 'Dylan']
 const COSYVOICE_PRESETS = [
   { label: '龙安洋 · longanyang', value: 'longanyang' },
   { label: '龙安欢 · longanhuan_v3', value: 'longanhuan_v3' },
@@ -85,13 +79,11 @@ export function SettingsView(): React.JSX.Element {
   const [snap, setSnap] = useState<SettingsSnapshot | null>(null)
   const [prefs, setPrefs] = useState<Preferences | null>(null)
   const [extras, setExtras] = useState<UiExtras | null>(null)
-  const [asr, setAsr] = useState({ mode: 'local', endpoint: '', model: '', apiKey: '' })
   const [shortcuts, setShortcuts] = useState<Record<string, string>>({})
   const [recording, setRecording] = useState<string | null>(null)
   const [device, setDevice] = useState<DeviceView | null>(null)
   const [deviceTarget, setDeviceTarget] = useState('auto')
   const [adbSerial, setAdbSerial] = useState('')
-  const [saving, setSaving] = useState(false)
   const [banner, setBanner] = useState<{ text: string; ok: boolean } | null>(null)
   const [shortcutMsg, setShortcutMsg] = useState<string | null>(null)
 
@@ -127,12 +119,6 @@ export function SettingsView(): React.JSX.Element {
     setSnap(s)
     setPrefs({ ...s.preferences })
     setExtras({ ...s.extras })
-    setAsr({
-      mode: s.runtime?.asrMode === 'http' ? 'http' : 'local',
-      endpoint: s.runtime?.asrEndpoint ?? '',
-      model: s.runtime?.asrModel ?? '',
-      apiKey: '',
-    })
     setShortcuts({ ...DEFAULT_SHORTCUTS, ...s.shortcuts })
   }
 
@@ -174,30 +160,6 @@ export function SettingsView(): React.JSX.Element {
       setExtras({ ...next.extras })
     } catch (e) {
       setBanner({ text: errText(e), ok: false })
-    }
-  }
-
-  async function saveApiAndSpeech(clear?: 'asr'): Promise<void> {
-    if (!snap || !prefs || !extras) return
-    setSaving(true)
-    setBanner(null)
-    try {
-      const runtimePatch: Record<string, unknown> = {
-        asrMode: asr.mode,
-        asrEndpoint: asr.endpoint,
-        asrModel: asr.model,
-      }
-      if (clear === 'asr') runtimePatch.asrKey = ''
-      else if (asr.apiKey.trim().length > 0) runtimePatch.asrKey = asr.apiKey.trim()
-      await window.settingsApi.updatePreferences({ speechEngine: prefs.speechEngine })
-      await window.settingsApi.updateExtras(extras)
-      const next = await window.settingsApi.updateRuntime(runtimePatch)
-      apply(next)
-      setBanner({ text: t('api.saved'), ok: true })
-    } catch (e) {
-      setBanner({ text: errText(e), ok: false })
-    } finally {
-      setSaving(false)
     }
   }
 
@@ -268,163 +230,34 @@ export function SettingsView(): React.JSX.Element {
               onError={(msg) => setBanner({ text: msg, ok: false })}
             />
 
-            <div className="ms-group">
-              <div className="ms-group-title">{t('api.asrSection')}</div>
-              <div className="ms-group-box">
-                <div className="ms-form-row">
-                  <span className="ms-form-label">{t('api.engine')}</span>
-                  <div className="ms-segmented">
-                    <button type="button" className={asr.mode === 'local' ? 'is-active' : ''} onClick={() => setAsr({ ...asr, mode: 'local' })}>
-                      {t('api.local')}
-                    </button>
-                    <button type="button" className={asr.mode === 'http' ? 'is-active' : ''} onClick={() => setAsr({ ...asr, mode: 'http' })}>
-                      {t('api.remote')}
-                    </button>
-                  </div>
-                </div>
-                {asr.mode === 'local' ? (
-                  <>
-                    <div className="ms-form-row">
-                      <span className="ms-form-label">{t('api.asrModel')}</span>
-                      <select
-                        className="ms-form-select"
-                        value={extras.localASRModel}
-                        onChange={(e) => setExtras({ ...extras, localASRModel: e.target.value })}
-                      >
-                        <option value="FunAudioLLM/SenseVoiceSmall">SenseVoice-Small INT8</option>
-                        <option value="Qwen/Qwen3-ASR-0.6B">Qwen3-ASR 0.6B INT8</option>
-                      </select>
-                    </div>
-                    <div className="ms-form-hint">
-                      {extras.localASRModel === 'Qwen/Qwen3-ASR-0.6B' ? t('api.localHintQwen') : t('api.localHintSense')}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="ms-form-row">
-                      <span className="ms-form-label">{t('api.asrEndpoint')}</span>
-                      <input className="ms-form-input ms-mono" value={asr.endpoint} onChange={(e) => setAsr({ ...asr, endpoint: e.target.value })} />
-                    </div>
-                    <div className="ms-form-row">
-                      <span className="ms-form-label">{t('api.asrModel')}</span>
-                      <input className="ms-form-input ms-mono" value={asr.model} onChange={(e) => setAsr({ ...asr, model: e.target.value })} />
-                    </div>
-                    <div className="ms-form-row">
-                      <span className="ms-form-label">API Key</span>
-                      <div className="ms-form-inline">
-                        <input
-                          type="password"
-                          className="ms-form-input ms-mono"
-                          value={asr.apiKey}
-                          placeholder={snap.runtime?.hasAsrKey ? t('api.savedReplace') : 'API Key'}
-                          onChange={(e) => setAsr({ ...asr, apiKey: e.target.value })}
-                        />
-                        {snap.runtime?.hasAsrKey && (
-                          <button type="button" className="ms-btn-secondary" onClick={() => void saveApiAndSpeech('asr')}>
-                            {t('api.clear')}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
+            <AsrProvidersSection
+              lang={lang}
+              providers={snap.asrProviders}
+              onUpdated={(next, msg) => {
+                apply(next)
+                if (msg) setBanner({ text: msg, ok: true })
+              }}
+              onError={(msg) => setBanner({ text: msg, ok: false })}
+            />
 
-            <div className="ms-group">
-              <div className="ms-group-title">{t('api.speechSection')}</div>
-              <div className="ms-group-box">
-                <div className="ms-form-row">
-                  <span className="ms-form-label">{t('api.engine')}</span>
-                  <select
-                    className="ms-form-select"
-                    value={prefs.speechEngine}
-                    onChange={(e) => setPrefs({ ...prefs, speechEngine: e.target.value })}
-                  >
-                    <option value="system">macOS</option>
-                    <option value="kokoro">Kokoro-82M · {t('api.local')}</option>
-                    <option value="qwen3-tts">Qwen3-TTS 0.6B · {t('api.local')}</option>
-                    <option value="cloud">Aliyun CosyVoice</option>
-                  </select>
-                </div>
+            <TtsProvidersSection
+              lang={lang}
+              providers={snap.ttsProviders}
+              extras={extras}
+              cosyVoicePresets={COSYVOICE_PRESETS}
+              onUpdated={(next, msg) => {
+                apply(next)
+                if (msg) setBanner({ text: msg, ok: true })
+              }}
+              onUpdateExtras={(patch) => void updateExtraPatch(patch)}
+              onError={(msg) => setBanner({ text: msg, ok: false })}
+            />
 
-                {prefs.speechEngine === 'cloud' && (
-                  <>
-                    <div className="ms-form-row">
-                      <span className="ms-form-label">{t('api.ttsModel')}</span>
-                      <input className="ms-form-input ms-mono" value={extras.ttsModel} onChange={(e) => setExtras({ ...extras, ttsModel: e.target.value })} />
-                    </div>
-                    <div className="ms-form-row">
-                      <span className="ms-form-label">{t('api.voiceId')}</span>
-                      <select className="ms-form-select" value={extras.speechVoice} onChange={(e) => setExtras({ ...extras, speechVoice: e.target.value })}>
-                        {COSYVOICE_PRESETS.map((p) => (
-                          <option key={p.value} value={p.value}>{p.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="ms-form-row">
-                      <span className="ms-form-label">{t('api.workspaceId')}</span>
-                      <input className="ms-form-input ms-mono" value={extras.ttsWorkspace} onChange={(e) => setExtras({ ...extras, ttsWorkspace: e.target.value })} />
-                    </div>
-                    <div className="ms-form-hint">{t('api.cloudHint')}</div>
-                  </>
-                )}
-
-                {prefs.speechEngine === 'kokoro' && (
-                  <div className="ms-form-row">
-                    <span className="ms-form-label">{t('api.voice')}</span>
-                    <select className="ms-form-select" value={extras.speechVoice} onChange={(e) => setExtras({ ...extras, speechVoice: e.target.value })}>
-                      {KOKORO_VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
-                    </select>
-                  </div>
-                )}
-
-                {prefs.speechEngine === 'qwen3-tts' && (
-                  <div className="ms-form-row">
-                    <span className="ms-form-label">{t('api.voice')}</span>
-                    <select className="ms-form-select" value={extras.speechVoice} onChange={(e) => setExtras({ ...extras, speechVoice: e.target.value })}>
-                      {QWEN_VOICES.map((v) => <option key={v} value={v}>{v.replace('_', ' ')}</option>)}
-                    </select>
-                  </div>
-                )}
-
-                <div className="ms-form-row">
-                  <span className="ms-form-label">{t('api.pitch')}</span>
-                  <div className="ms-slider-wrap">
-                    <input type="range" min={0.5} max={2} step={0.05} value={extras.speechPitch} onChange={(e) => setExtras({ ...extras, speechPitch: Number(e.target.value) })} />
-                    <span className="ms-mono">{extras.speechPitch.toFixed(2)}×</span>
-                    <button type="button" className="ms-btn-secondary" disabled={extras.speechPitch === 1} onClick={() => setExtras({ ...extras, speechPitch: 1 })}>
-                      {t('api.restoreDefault')}
-                    </button>
-                  </div>
-                </div>
-                <div className="ms-form-row">
-                  <span className="ms-form-label">{t('api.rate')}</span>
-                  <div className="ms-slider-wrap">
-                    <input type="range" min={0.5} max={2} step={0.05} value={extras.speechRate} onChange={(e) => setExtras({ ...extras, speechRate: Number(e.target.value) })} />
-                    <span className="ms-mono">{extras.speechRate.toFixed(2)}×</span>
-                    <button type="button" className="ms-btn-secondary" disabled={extras.speechRate === 1} onClick={() => setExtras({ ...extras, speechRate: 1 })}>
-                      {t('api.restoreDefault')}
-                    </button>
-                  </div>
-                </div>
-                {prefs.speechEngine === 'system' ? (
-                  <div className="ms-form-hint">{t('api.localTtsHint')}</div>
-                ) : prefs.speechEngine !== 'cloud' ? (
-                  <div className="ms-form-hint">{t('api.downloadHint')}</div>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="ms-settings-footer">
-              {banner && (
+            {banner && (
+              <div className="ms-settings-footer">
                 <span className={`ms-banner-inline ${banner.ok ? 'is-ok' : 'is-err'}`}>{banner.text}</span>
-              )}
-              <span className="ms-spacer" />
-              <button type="button" className="ms-btn-primary" disabled={saving} onClick={() => void saveApiAndSpeech()}>
-                {saving ? t('api.applying') : t('api.saveApply')}
-              </button>
-            </div>
+              </div>
+            )}
           </>
         )}
 

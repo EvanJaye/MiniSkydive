@@ -2,10 +2,17 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { randomBytes, randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import type {
+  AsrProviderEngine,
+  AsrProviderProfile,
   ModelProviderProfile,
   ProviderDialect,
   ReasoningEffort,
+  TtsProviderEngine,
+  TtsProviderProfile,
 } from '../shared/types.ts'
+
+export const ASR_ENGINES: readonly AsrProviderEngine[] = ['local', 'http']
+export const TTS_ENGINES: readonly TtsProviderEngine[] = ['system', 'kokoro', 'qwen3-tts', 'cloud']
 
 export const PROVIDER_DIALECTS: readonly ProviderDialect[] = [
   'openai',
@@ -64,6 +71,29 @@ export interface ProvidersFile {
   version: 1
   activeProviderId: string | null
   providers: ModelProviderProfile[]
+  activeAsrProviderId?: string | null
+  asrProviders?: AsrProviderProfile[]
+  activeTtsProviderId?: string | null
+  ttsProviders?: TtsProviderProfile[]
+}
+
+export interface AsrProviderMetadataPatch {
+  id?: string
+  name: string
+  engine: AsrProviderEngine
+  endpoint: string
+  model: string
+  activate?: boolean
+}
+
+export interface TtsProviderMetadataPatch {
+  id?: string
+  name: string
+  engine: TtsProviderEngine
+  model: string
+  voice: string
+  workspace?: string
+  activate?: boolean
 }
 
 export interface ProviderMetadataPatch {
@@ -109,13 +139,56 @@ function sanitizeProfile(raw: unknown): ModelProviderProfile | null {
   }
 }
 
+function sanitizeAsrProfile(raw: unknown): AsrProviderProfile | null {
+  if (!isRecord(raw)) return null
+  if (typeof raw.id !== 'string' || !raw.id.trim()) return null
+  if (typeof raw.name !== 'string' || !raw.name.trim()) return null
+  if (typeof raw.engine !== 'string' || !(ASR_ENGINES as readonly string[]).includes(raw.engine)) return null
+  const now = Date.now()
+  return {
+    id: raw.id.trim(),
+    name: raw.name.trim(),
+    engine: raw.engine as AsrProviderEngine,
+    endpoint: typeof raw.endpoint === 'string' ? raw.endpoint.trim() : '',
+    model: typeof raw.model === 'string' ? raw.model.trim() : '',
+    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
+    updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
+  }
+}
+
+function sanitizeTtsProfile(raw: unknown): TtsProviderProfile | null {
+  if (!isRecord(raw)) return null
+  if (typeof raw.id !== 'string' || !raw.id.trim()) return null
+  if (typeof raw.name !== 'string' || !raw.name.trim()) return null
+  if (typeof raw.engine !== 'string' || !(TTS_ENGINES as readonly string[]).includes(raw.engine)) return null
+  const now = Date.now()
+  return {
+    id: raw.id.trim(),
+    name: raw.name.trim(),
+    engine: raw.engine as TtsProviderEngine,
+    model: typeof raw.model === 'string' ? raw.model.trim() : '',
+    voice: typeof raw.voice === 'string' ? raw.voice.trim() : '',
+    workspace: typeof raw.workspace === 'string' ? raw.workspace.trim() : '',
+    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : now,
+    updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : now,
+  }
+}
+
 /**
  * Stores non-secret model provider metadata in `<supportDir>/providers.json`.
  * API keys are stored separately in CredentialStore keyed by provider `id`.
  */
 export class ProviderStore {
   readonly filePath: string
-  private state: ProvidersFile = { version: 1, activeProviderId: null, providers: [] }
+  private state: ProvidersFile = {
+    version: 1,
+    activeProviderId: null,
+    providers: [],
+    activeAsrProviderId: null,
+    asrProviders: [],
+    activeTtsProviderId: null,
+    ttsProviders: [],
+  }
 
   constructor(filePath: string) {
     this.filePath = filePath
@@ -129,21 +202,64 @@ export class ProviderStore {
   load(): ProvidersFile {
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.filePath, 'utf8'))
-      if (!isRecord(parsed) || !Array.isArray(parsed.providers)) {
-        this.state = { version: 1, activeProviderId: null, providers: [] }
+      if (!isRecord(parsed)) {
+        this.state = {
+          version: 1,
+          activeProviderId: null,
+          providers: [],
+          activeAsrProviderId: null,
+          asrProviders: [],
+          activeTtsProviderId: null,
+          ttsProviders: [],
+        }
         return this.snapshot()
       }
-      const providers = parsed.providers
-        .map(sanitizeProfile)
-        .filter((item): item is ModelProviderProfile => item !== null)
+      const providers = Array.isArray(parsed.providers)
+        ? parsed.providers.map(sanitizeProfile).filter((item): item is ModelProviderProfile => item !== null)
+        : []
       const activeCandidate = typeof parsed.activeProviderId === 'string' ? parsed.activeProviderId : null
       const activeProviderId =
         activeCandidate && providers.some((p) => p.id === activeCandidate)
           ? activeCandidate
           : (providers[0]?.id ?? null)
-      this.state = { version: 1, activeProviderId, providers }
+
+      const asrProviders = Array.isArray(parsed.asrProviders)
+        ? parsed.asrProviders.map(sanitizeAsrProfile).filter((item): item is AsrProviderProfile => item !== null)
+        : []
+      const activeAsrCandidate = typeof parsed.activeAsrProviderId === 'string' ? parsed.activeAsrProviderId : null
+      const activeAsrProviderId =
+        activeAsrCandidate && asrProviders.some((p) => p.id === activeAsrCandidate)
+          ? activeAsrCandidate
+          : (asrProviders[0]?.id ?? null)
+
+      const ttsProviders = Array.isArray(parsed.ttsProviders)
+        ? parsed.ttsProviders.map(sanitizeTtsProfile).filter((item): item is TtsProviderProfile => item !== null)
+        : []
+      const activeTtsCandidate = typeof parsed.activeTtsProviderId === 'string' ? parsed.activeTtsProviderId : null
+      const activeTtsProviderId =
+        activeTtsCandidate && ttsProviders.some((p) => p.id === activeTtsCandidate)
+          ? activeTtsCandidate
+          : (ttsProviders[0]?.id ?? null)
+
+      this.state = {
+        version: 1,
+        activeProviderId,
+        providers,
+        activeAsrProviderId,
+        asrProviders,
+        activeTtsProviderId,
+        ttsProviders,
+      }
     } catch {
-      this.state = { version: 1, activeProviderId: null, providers: [] }
+      this.state = {
+        version: 1,
+        activeProviderId: null,
+        providers: [],
+        activeAsrProviderId: null,
+        asrProviders: [],
+        activeTtsProviderId: null,
+        ttsProviders: [],
+      }
     }
     return this.snapshot()
   }
@@ -168,6 +284,10 @@ export class ProviderStore {
       version: 1,
       activeProviderId: this.state.activeProviderId,
       providers: this.state.providers.map((p) => ({ ...p })),
+      activeAsrProviderId: this.state.activeAsrProviderId ?? null,
+      asrProviders: (this.state.asrProviders ?? []).map((p) => ({ ...p })),
+      activeTtsProviderId: this.state.activeTtsProviderId ?? null,
+      ttsProviders: (this.state.ttsProviders ?? []).map((p) => ({ ...p })),
     }
   }
 
@@ -274,7 +394,7 @@ export class ProviderStore {
 
     const activeProviderId =
       patch.activate || !this.state.activeProviderId ? saved.id : this.state.activeProviderId
-    const next: ProvidersFile = { version: 1, activeProviderId, providers }
+    const next: ProvidersFile = { ...this.state, version: 1, activeProviderId, providers }
     this.persist(next)
     this.state = next
     return { ...saved }
@@ -284,6 +404,7 @@ export class ProviderStore {
     const target = this.state.providers.find((p) => p.id === id)
     if (!target) throw new Error('provider_not_found')
     const next: ProvidersFile = {
+      ...this.state,
       version: 1,
       activeProviderId: target.id,
       providers: [...this.state.providers],
@@ -300,10 +421,246 @@ export class ProviderStore {
     const providers = this.state.providers.filter((p) => p.id !== id)
     const activeProviderId =
       this.state.activeProviderId === id ? (providers[0]?.id ?? null) : this.state.activeProviderId
-    const next: ProvidersFile = { version: 1, activeProviderId, providers }
+    const next: ProvidersFile = { ...this.state, version: 1, activeProviderId, providers }
     this.persist(next)
     this.state = next
     const nextActive = activeProviderId ? (providers.find((p) => p.id === activeProviderId) ?? null) : null
+    return { removed: { ...removed }, nextActive: nextActive ? { ...nextActive } : null }
+  }
+
+  // ── ASR Providers ────────────────────────────────────────────────────────
+
+  getAllAsr(): AsrProviderProfile[] {
+    return (this.state.asrProviders ?? []).map((p) => ({ ...p }))
+  }
+
+  getActiveAsrId(): string | null {
+    return this.state.activeAsrProviderId ?? null
+  }
+
+  getActiveAsr(): AsrProviderProfile | null {
+    const id = this.getActiveAsrId()
+    if (!id) return null
+    const found = (this.state.asrProviders ?? []).find((p) => p.id === id)
+    return found ? { ...found } : null
+  }
+
+  migrateAsrIfNeeded(
+    legacy: { asrMode?: string; asrEndpoint?: string; asrModel?: string; localASRModel?: string },
+    hasLegacyToken: boolean,
+    copyToken: (providerId: string) => void,
+  ): AsrProviderProfile | null {
+    if ((this.state.asrProviders ?? []).length > 0) return null
+    const now = Date.now()
+    const isRemote = (legacy.asrMode ?? '').toLowerCase() === 'http'
+    const id = 'migrated-asr-default'
+    const localModel = (legacy.localASRModel ?? '').trim() || 'FunAudioLLM/SenseVoiceSmall'
+    const endpoint = (legacy.asrEndpoint ?? '').trim()
+    const remoteModel = (legacy.asrModel ?? '').trim() || 'FunAudioLLM/SenseVoiceSmall'
+    const profile: AsrProviderProfile = isRemote
+      ? {
+          id,
+          name: deriveProviderName(endpoint, 'openai'),
+          engine: 'http',
+          endpoint,
+          model: remoteModel,
+          createdAt: now,
+          updatedAt: now,
+        }
+      : {
+          id,
+          name: localModel.includes('Qwen3') ? 'Qwen3-ASR 0.6B' : 'SenseVoice-Small',
+          engine: 'local',
+          endpoint: '',
+          model: localModel,
+          createdAt: now,
+          updatedAt: now,
+        }
+    if (isRemote && hasLegacyToken) copyToken(id)
+    const next: ProvidersFile = {
+      ...this.state,
+      version: 1,
+      activeAsrProviderId: id,
+      asrProviders: [profile],
+    }
+    this.persist(next)
+    this.state = next
+    return { ...profile }
+  }
+
+  upsertAsr(patch: AsrProviderMetadataPatch): AsrProviderProfile {
+    const name = patch.name.trim()
+    if (!name) throw new Error('provider_name_required')
+    const endpoint = patch.endpoint.trim()
+    const model = patch.model.trim()
+    if (patch.engine === 'http' && !endpoint) throw new Error('provider_base_url_required')
+    if (!model) throw new Error('provider_model_required')
+
+    const now = Date.now()
+    const list = [...(this.state.asrProviders ?? [])]
+    let saved: AsrProviderProfile
+    if (patch.id) {
+      const idx = list.findIndex((p) => p.id === patch.id)
+      if (idx < 0) throw new Error('provider_not_found')
+      saved = { ...list[idx], name, engine: patch.engine, endpoint: patch.engine === 'http' ? endpoint : '', model, updatedAt: now }
+      list[idx] = saved
+    } else {
+      saved = {
+        id: `asr_${randomUUID().slice(0, 8)}`,
+        name,
+        engine: patch.engine,
+        endpoint: patch.engine === 'http' ? endpoint : '',
+        model,
+        createdAt: now,
+        updatedAt: now,
+      }
+      list.push(saved)
+    }
+    const activeAsrProviderId =
+      patch.activate || !this.state.activeAsrProviderId ? saved.id : this.state.activeAsrProviderId
+    const next: ProvidersFile = { ...this.state, version: 1, activeAsrProviderId, asrProviders: list }
+    this.persist(next)
+    this.state = next
+    return { ...saved }
+  }
+
+  activateAsr(id: string): AsrProviderProfile {
+    const target = (this.state.asrProviders ?? []).find((p) => p.id === id)
+    if (!target) throw new Error('provider_not_found')
+    const next: ProvidersFile = { ...this.state, version: 1, activeAsrProviderId: target.id }
+    this.persist(next)
+    this.state = next
+    return { ...target }
+  }
+
+  removeAsr(id: string): { removed: AsrProviderProfile; nextActive: AsrProviderProfile | null } {
+    const current = this.state.asrProviders ?? []
+    const idx = current.findIndex((p) => p.id === id)
+    if (idx < 0) throw new Error('provider_not_found')
+    const removed = current[idx]
+    const list = current.filter((p) => p.id !== id)
+    const activeAsrProviderId =
+      this.state.activeAsrProviderId === id ? (list[0]?.id ?? null) : this.state.activeAsrProviderId
+    const next: ProvidersFile = { ...this.state, version: 1, activeAsrProviderId, asrProviders: list }
+    this.persist(next)
+    this.state = next
+    const nextActive = activeAsrProviderId ? (list.find((p) => p.id === activeAsrProviderId) ?? null) : null
+    return { removed: { ...removed }, nextActive: nextActive ? { ...nextActive } : null }
+  }
+
+  // ── TTS Providers ────────────────────────────────────────────────────────
+
+  getAllTts(): TtsProviderProfile[] {
+    return (this.state.ttsProviders ?? []).map((p) => ({ ...p }))
+  }
+
+  getActiveTtsId(): string | null {
+    return this.state.activeTtsProviderId ?? null
+  }
+
+  getActiveTts(): TtsProviderProfile | null {
+    const id = this.getActiveTtsId()
+    if (!id) return null
+    const found = (this.state.ttsProviders ?? []).find((p) => p.id === id)
+    return found ? { ...found } : null
+  }
+
+  migrateTtsIfNeeded(legacy: {
+    speechEngine?: string
+    speechVoice?: string
+    ttsModel?: string
+    ttsWorkspace?: string
+  }): TtsProviderProfile | null {
+    if ((this.state.ttsProviders ?? []).length > 0) return null
+    const now = Date.now()
+    const rawEngine = (legacy.speechEngine ?? 'system').trim().toLowerCase()
+    const engine: TtsProviderEngine = (TTS_ENGINES as readonly string[]).includes(rawEngine)
+      ? (rawEngine as TtsProviderEngine)
+      : 'system'
+    const nameMap: Record<TtsProviderEngine, string> = {
+      system: 'macOS 系统语音',
+      kokoro: 'Kokoro-82M',
+      'qwen3-tts': 'Qwen3-TTS 0.6B',
+      cloud: 'Aliyun CosyVoice',
+    }
+    const id = 'migrated-tts-default'
+    const profile: TtsProviderProfile = {
+      id,
+      name: nameMap[engine],
+      engine,
+      model: engine === 'cloud' ? ((legacy.ttsModel ?? '').trim() || 'cosyvoice-v3-flash') : '',
+      voice: (legacy.speechVoice ?? '').trim(),
+      workspace: engine === 'cloud' ? (legacy.ttsWorkspace ?? '').trim() : '',
+      createdAt: now,
+      updatedAt: now,
+    }
+    const next: ProvidersFile = {
+      ...this.state,
+      version: 1,
+      activeTtsProviderId: id,
+      ttsProviders: [profile],
+    }
+    this.persist(next)
+    this.state = next
+    return { ...profile }
+  }
+
+  upsertTts(patch: TtsProviderMetadataPatch): TtsProviderProfile {
+    const name = patch.name.trim()
+    if (!name) throw new Error('provider_name_required')
+    const now = Date.now()
+    const list = [...(this.state.ttsProviders ?? [])]
+    const model = patch.engine === 'cloud' ? patch.model.trim() : ''
+    const voice = patch.engine === 'system' ? '' : patch.voice.trim()
+    const workspace = patch.engine === 'cloud' ? (patch.workspace ?? '').trim() : ''
+    let saved: TtsProviderProfile
+    if (patch.id) {
+      const idx = list.findIndex((p) => p.id === patch.id)
+      if (idx < 0) throw new Error('provider_not_found')
+      saved = { ...list[idx], name, engine: patch.engine, model, voice, workspace, updatedAt: now }
+      list[idx] = saved
+    } else {
+      saved = {
+        id: `tts_${randomUUID().slice(0, 8)}`,
+        name,
+        engine: patch.engine,
+        model,
+        voice,
+        workspace,
+        createdAt: now,
+        updatedAt: now,
+      }
+      list.push(saved)
+    }
+    const activeTtsProviderId =
+      patch.activate || !this.state.activeTtsProviderId ? saved.id : this.state.activeTtsProviderId
+    const next: ProvidersFile = { ...this.state, version: 1, activeTtsProviderId, ttsProviders: list }
+    this.persist(next)
+    this.state = next
+    return { ...saved }
+  }
+
+  activateTts(id: string): TtsProviderProfile {
+    const target = (this.state.ttsProviders ?? []).find((p) => p.id === id)
+    if (!target) throw new Error('provider_not_found')
+    const next: ProvidersFile = { ...this.state, version: 1, activeTtsProviderId: target.id }
+    this.persist(next)
+    this.state = next
+    return { ...target }
+  }
+
+  removeTts(id: string): { removed: TtsProviderProfile; nextActive: TtsProviderProfile | null } {
+    const current = this.state.ttsProviders ?? []
+    const idx = current.findIndex((p) => p.id === id)
+    if (idx < 0) throw new Error('provider_not_found')
+    const removed = current[idx]
+    const list = current.filter((p) => p.id !== id)
+    const activeTtsProviderId =
+      this.state.activeTtsProviderId === id ? (list[0]?.id ?? null) : this.state.activeTtsProviderId
+    const next: ProvidersFile = { ...this.state, version: 1, activeTtsProviderId, ttsProviders: list }
+    this.persist(next)
+    this.state = next
+    const nextActive = activeTtsProviderId ? (list.find((p) => p.id === activeTtsProviderId) ?? null) : null
     return { removed: { ...removed }, nextActive: nextActive ? { ...nextActive } : null }
   }
 }

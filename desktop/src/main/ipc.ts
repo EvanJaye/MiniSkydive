@@ -261,6 +261,114 @@ export function validateProviderTest(value: unknown): ValidatedProviderTest {
   }
 }
 
+const VALID_ASR_ENGINES = new Set(['local', 'http'])
+const VALID_TTS_ENGINES = new Set(['system', 'kokoro', 'qwen3-tts', 'cloud'])
+
+export interface ValidatedAsrProviderUpsert {
+  id?: string
+  name: string
+  engine: 'local' | 'http'
+  endpoint: string
+  model: string
+  apiKey?: string
+  clearApiKey?: boolean
+  activate?: boolean
+}
+
+export function validateAsrProviderUpsert(value: unknown): ValidatedAsrProviderUpsert {
+  if (!isRecord(value)) throw new Error('invalid_params')
+  const allowed = new Set(['id', 'name', 'engine', 'endpoint', 'model', 'apiKey', 'clearApiKey', 'activate'])
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) throw new Error(`unknown_field:${key}`)
+  }
+  if (typeof value.name !== 'string' || value.name.trim().length === 0) throw new Error('invalid_field:name')
+  if (typeof value.engine !== 'string' || !VALID_ASR_ENGINES.has(value.engine)) throw new Error('invalid_field:engine')
+  if (typeof value.endpoint !== 'string') throw new Error('invalid_field:endpoint')
+  if (typeof value.model !== 'string') throw new Error('invalid_field:model')
+  if (value.id !== undefined && (typeof value.id !== 'string' || !value.id.trim())) throw new Error('invalid_field:id')
+  if (value.apiKey !== undefined && typeof value.apiKey !== 'string') throw new Error('invalid_field:apiKey')
+  if (value.clearApiKey !== undefined && typeof value.clearApiKey !== 'boolean') throw new Error('invalid_field:clearApiKey')
+  if (value.activate !== undefined && typeof value.activate !== 'boolean') throw new Error('invalid_field:activate')
+  return {
+    ...(value.id !== undefined ? { id: value.id.trim() } : {}),
+    name: value.name.trim(),
+    engine: value.engine as 'local' | 'http',
+    endpoint: value.endpoint.trim(),
+    model: value.model.trim(),
+    ...(value.apiKey !== undefined ? { apiKey: value.apiKey } : {}),
+    ...(value.clearApiKey !== undefined ? { clearApiKey: value.clearApiKey } : {}),
+    ...(value.activate !== undefined ? { activate: value.activate } : {}),
+  }
+}
+
+export interface ValidatedAsrProviderTest {
+  id?: string
+  engine: 'local' | 'http'
+  endpoint: string
+  model: string
+  apiKey?: string
+}
+
+export function validateAsrProviderTest(value: unknown): ValidatedAsrProviderTest {
+  if (!isRecord(value)) throw new Error('invalid_params')
+  const allowed = new Set(['id', 'engine', 'endpoint', 'model', 'apiKey'])
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) throw new Error(`unknown_field:${key}`)
+  }
+  if (typeof value.engine !== 'string' || !VALID_ASR_ENGINES.has(value.engine)) throw new Error('invalid_field:engine')
+  if (typeof value.endpoint !== 'string') throw new Error('invalid_field:endpoint')
+  if (typeof value.model !== 'string') throw new Error('invalid_field:model')
+  if (value.id !== undefined && (typeof value.id !== 'string' || !value.id.trim())) throw new Error('invalid_field:id')
+  if (value.apiKey !== undefined && typeof value.apiKey !== 'string') throw new Error('invalid_field:apiKey')
+  return {
+    ...(value.id !== undefined ? { id: value.id.trim() } : {}),
+    engine: value.engine as 'local' | 'http',
+    endpoint: value.endpoint.trim(),
+    model: value.model.trim(),
+    ...(value.apiKey !== undefined ? { apiKey: value.apiKey } : {}),
+  }
+}
+
+export interface ValidatedTtsProviderUpsert {
+  id?: string
+  name: string
+  engine: 'system' | 'kokoro' | 'qwen3-tts' | 'cloud'
+  model: string
+  voice: string
+  workspace?: string
+  apiKey?: string
+  clearApiKey?: boolean
+  activate?: boolean
+}
+
+export function validateTtsProviderUpsert(value: unknown): ValidatedTtsProviderUpsert {
+  if (!isRecord(value)) throw new Error('invalid_params')
+  const allowed = new Set(['id', 'name', 'engine', 'model', 'voice', 'workspace', 'apiKey', 'clearApiKey', 'activate'])
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) throw new Error(`unknown_field:${key}`)
+  }
+  if (typeof value.name !== 'string' || value.name.trim().length === 0) throw new Error('invalid_field:name')
+  if (typeof value.engine !== 'string' || !VALID_TTS_ENGINES.has(value.engine)) throw new Error('invalid_field:engine')
+  if (typeof value.model !== 'string') throw new Error('invalid_field:model')
+  if (typeof value.voice !== 'string') throw new Error('invalid_field:voice')
+  if (value.workspace !== undefined && typeof value.workspace !== 'string') throw new Error('invalid_field:workspace')
+  if (value.id !== undefined && (typeof value.id !== 'string' || !value.id.trim())) throw new Error('invalid_field:id')
+  if (value.apiKey !== undefined && typeof value.apiKey !== 'string') throw new Error('invalid_field:apiKey')
+  if (value.clearApiKey !== undefined && typeof value.clearApiKey !== 'boolean') throw new Error('invalid_field:clearApiKey')
+  if (value.activate !== undefined && typeof value.activate !== 'boolean') throw new Error('invalid_field:activate')
+  return {
+    ...(value.id !== undefined ? { id: value.id.trim() } : {}),
+    name: value.name.trim(),
+    engine: value.engine as 'system' | 'kokoro' | 'qwen3-tts' | 'cloud',
+    model: value.model.trim(),
+    voice: value.voice.trim(),
+    ...(value.workspace !== undefined ? { workspace: value.workspace.trim() } : {}),
+    ...(value.apiKey !== undefined ? { apiKey: value.apiKey } : {}),
+    ...(value.clearApiKey !== undefined ? { clearApiKey: value.clearApiKey } : {}),
+    ...(value.activate !== undefined ? { activate: value.activate } : {}),
+  }
+}
+
 export interface CredentialPatch {
   llmToken?: string
   asrToken?: string

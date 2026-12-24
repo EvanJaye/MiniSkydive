@@ -1517,6 +1517,10 @@ body.ink-body {
   gap: 8px;
 }
 
+.ms-tts-tuning {
+  margin-top: 2px;
+}
+
 .ms-perm-row {
   padding: 11px 13px;
 }

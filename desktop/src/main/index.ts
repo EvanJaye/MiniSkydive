@@ -31,11 +31,16 @@ import {
   validateProviderUpsert,
   validateProviderId,
   validateProviderTest,
+  validateAsrProviderUpsert,
+  validateAsrProviderTest,
+  validateTtsProviderUpsert,
 } from './ipc'
 import { registerWindowRole, roleForWebContents } from './windows'
 import type { InstallRecord } from './backend'
 import {
   PERMISSION_KINDS,
+  type AsrProviderProfile,
+  type AsrProviderView,
   type CaptureProbeResult,
   type DesktopState,
   type ModelProviderProfile,
@@ -43,6 +48,8 @@ import {
   type ProviderTestResult,
   type RuntimeConfigView,
   type SettingsSnapshot,
+  type TtsProviderProfile,
+  type TtsProviderView,
   type DeviceView, 
   type DevicePatch,
   type PermissionKind,
@@ -157,25 +164,142 @@ function savedRuntime() {
 }
 
 function migrateLegacyProviderIfNeeded(): void {
-  if (providerStore.exists()) return
   try {
     const legacy = savedRuntime()
     const legacyCreds = credentialStore.read()
-    providerStore.migrateFromLegacy(
+    if (!providerStore.exists()) {
+      providerStore.migrateFromLegacy(
+        {
+          dialect: legacy.dialect,
+          baseUrl: legacy.baseUrl,
+          model: legacy.model,
+          reasoningEffort: legacy.reasoningEffort,
+        },
+        legacyCreds.llmToken.length > 0,
+        (providerId) => credentialStore.setProviderToken(providerId, legacyCreds.llmToken),
+      )
+    }
+    providerStore.migrateAsrIfNeeded(
       {
-        dialect: legacy.dialect,
-        baseUrl: legacy.baseUrl,
-        model: legacy.model,
-        reasoningEffort: legacy.reasoningEffort,
+        asrMode: legacy.asrMode,
+        asrEndpoint: legacy.asrEndpoint,
+        asrModel: legacy.asrModel,
+        localASRModel: uiExtras.localASRModel,
       },
-      legacyCreds.llmToken.length > 0,
-      (providerId) => credentialStore.setProviderToken(providerId, legacyCreds.llmToken),
+      legacyCreds.asrToken.length > 0,
+      (providerId) => credentialStore.setProviderToken(providerId, legacyCreds.asrToken),
     )
+    const prefs = preferencesStore.get()
+    providerStore.migrateTtsIfNeeded({
+      speechEngine: prefs.speechEngine,
+      speechVoice: uiExtras.speechVoice,
+      ttsModel: uiExtras.ttsModel,
+      ttsWorkspace: uiExtras.ttsWorkspace,
+    })
   } catch (error) {
     process.stderr.write(`[desktop] provider migration skipped: ${errorMessage(error)}\n`)
   }
 }
-migrateLegacyProviderIfNeeded()
+
+function asrProviderViews(): AsrProviderView[] {
+  const activeId = providerStore.getActiveAsrId()
+  const tokens = credentialStore.read().providerTokens ?? {}
+  return providerStore.getAllAsr().map((p) => ({
+    ...p,
+    hasApiKey: (tokens[p.id] ?? '').length > 0,
+    isActive: p.id === activeId,
+  }))
+}
+
+function ttsProviderViews(): TtsProviderView[] {
+  const activeId = providerStore.getActiveTtsId()
+  const tokens = credentialStore.read().providerTokens ?? {}
+  return providerStore.getAllTts().map((p) => ({
+    ...p,
+    hasApiKey: (tokens[p.id] ?? '').length > 0,
+    isActive: p.id === activeId,
+  }))
+}
+
+async function applyAsrProviderToBackend(profile: AsrProviderProfile, apiKey: string): Promise<void> {
+  const asrMode = profile.engine
+  const asrEndpoint = profile.engine === 'http' ? profile.endpoint : ''
+  const asrModel = profile.model
+  await applyRuntime({
+    asrMode,
+    ...(asrEndpoint ? { asrEndpoint } : {}),
+    asrModel,
+    asrKey: profile.engine === 'http' ? apiKey : '',
+  })
+  savePrivateJson(runtimeFile, {
+    ...savedRuntime(),
+    asrMode,
+    ...(asrEndpoint ? { asrEndpoint } : {}),
+    asrModel,
+    asrKey: '',
+  })
+  if (profile.engine === 'local') {
+    uiExtras = { ...uiExtras, localASRModel: profile.model }
+    saveUiExtras(uiExtras)
+  }
+  credentialStore.update({ asrToken: profile.engine === 'http' ? apiKey : '' })
+}
+
+function applyTtsProviderToState(profile: TtsProviderProfile): void {
+  preferencesStore.update({ speechEngine: profile.engine })
+  uiExtras = {
+    ...uiExtras,
+    ...(profile.engine === 'cloud' && profile.model ? { ttsModel: profile.model } : {}),
+    speechVoice: profile.engine === 'system' ? '' : profile.voice,
+    ttsWorkspace: profile.engine === 'cloud' ? profile.workspace : '',
+  }
+  saveUiExtras(uiExtras)
+  pushPreferencesToHelper()
+}
+
+async function testAsrConnection(input: ReturnType<typeof validateAsrProviderTest>): Promise<ProviderTestResult> {
+  const t0 = Date.now()
+  if (input.engine === 'local') {
+    return {
+      ok: true,
+      latencyMs: Date.now() - t0,
+      message: `本地引擎 ${input.model || 'SenseVoice-Small'} 无需网络连接`,
+    }
+  }
+  const rawEndpoint = input.endpoint.trim()
+  if (!rawEndpoint) return { ok: false, latencyMs: Date.now() - t0, message: '请填写 ASR Endpoint' }
+  let url: URL
+  try {
+    url = new URL(rawEndpoint)
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      return { ok: false, latencyMs: Date.now() - t0, message: 'Endpoint 必须以 http:// 或 https:// 开头' }
+    }
+  } catch {
+    return { ok: false, latencyMs: Date.now() - t0, message: 'ASR Endpoint 格式无效' }
+  }
+  const storedToken = input.id ? credentialStore.getProviderToken(input.id) : ''
+  const token = input.apiKey && input.apiKey.trim().length > 0 ? input.apiKey.trim() : storedToken
+  const modelsUrl = rawEndpoint.includes('/audio/transcriptions')
+    ? rawEndpoint.replace(/\/audio\/transcriptions.*$/, '/models')
+    : `${rawEndpoint.replace(/\/+$/, '')}/models`
+  const headers: Record<string, string> = {}
+  if (token) headers.authorization = `Bearer ${token}`
+  try {
+    const resp = await fetch(modelsUrl, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(8000),
+    })
+    const latencyMs = Date.now() - t0
+    if (resp.ok) {
+      return { ok: true, latencyMs, message: `连接成功 · ${latencyMs}ms` }
+    }
+    const errBody = (await resp.text()).slice(0, 140)
+    return { ok: false, latencyMs, message: `HTTP ${resp.status}: ${errBody || resp.statusText}` }
+  } catch (error) {
+    return { ok: false, latencyMs: Date.now() - t0, message: errorMessage(error) }
+  }
+}
 
 function providerViews(): ModelProviderView[] {
   const activeId = providerStore.getActiveId()
@@ -321,6 +445,7 @@ function saveCompanionOrigin(x: number, y: number): void {
 }
 
 let uiExtras: UiExtras = loadUiExtras()
+migrateLegacyProviderIfNeeded()
 const backendSupervisor = new BackendSupervisor()
 let backendPlan: BackendPlan | null = null
 let desktopSessionAttempt = 0
@@ -524,6 +649,10 @@ async function settingsSnapshot(): Promise<SettingsSnapshot> {
     runtime: await fetchRuntimeConfigView(),
     providers: providerViews(),
     activeProviderId: providerStore.getActiveId(),
+    asrProviders: asrProviderViews(),
+    activeAsrProviderId: providerStore.getActiveAsrId(),
+    ttsProviders: ttsProviderViews(),
+    activeTtsProviderId: providerStore.getActiveTtsId(),
     credentials: credentialStore.summary(),
     permissions: { ...state.permissions },
     shortcuts: { ...shortcutBindings },
@@ -729,6 +858,23 @@ async function ensureDesktopSession(drive?: boolean): Promise<void> {
     const { llmToken, asrToken } = credentialStore.read()
     const activeProvider = providerStore.getActive()
     const activeProviderToken = activeProvider ? credentialStore.getProviderToken(activeProvider.id) : llmToken
+    const activeAsr = providerStore.getActiveAsr()
+    const activeAsrToken = activeAsr
+      ? (activeAsr.engine === 'http' ? credentialStore.getProviderToken(activeAsr.id) : '')
+      : asrToken
+    const asrPatch = activeAsr
+      ? {
+          asrMode: activeAsr.engine,
+          ...(activeAsr.engine === 'http' && activeAsr.endpoint ? { asrEndpoint: activeAsr.endpoint } : {}),
+          ...(activeAsr.model ? { asrModel: activeAsr.model } : {}),
+          ...(activeAsr.engine === 'http' && activeAsrToken ? { asrKey: activeAsrToken } : {}),
+        }
+      : {
+          ...(saved.asrMode !== undefined ? { asrMode: saved.asrMode } : {}),
+          ...(saved.asrEndpoint !== undefined ? { asrEndpoint: saved.asrEndpoint } : {}),
+          ...(saved.asrModel !== undefined ? { asrModel: saved.asrModel } : {}),
+          ...(asrToken ? { asrKey: asrToken } : {}),
+        }
     const startupPatch = activeProvider
       ? {
           dialect: activeProvider.dialect,
@@ -738,12 +884,9 @@ async function ensureDesktopSession(drive?: boolean): Promise<void> {
             ? { reasoningEffort: activeProvider.reasoningEffort }
             : {}),
           apiKey: activeProviderToken,
-          ...(saved.asrMode !== undefined ? { asrMode: saved.asrMode } : {}),
-          ...(saved.asrEndpoint !== undefined ? { asrEndpoint: saved.asrEndpoint } : {}),
-          ...(saved.asrModel !== undefined ? { asrModel: saved.asrModel } : {}),
-          ...(asrToken ? { asrKey: asrToken } : {}),
+          ...asrPatch,
         }
-      : { ...saved, ...(llmToken && { apiKey: llmToken }), ...(asrToken && { asrKey: asrToken }) }
+      : { ...saved, ...(llmToken && { apiKey: llmToken }), ...asrPatch }
     if (Object.keys(startupPatch).length > 0) {
       await applyRuntime(startupPatch)
     }
@@ -1546,6 +1689,92 @@ function registerSettingsIpc(): void {
     requireSettings(event)
     const validated = validateProviderTest(input)
     return await testProviderConnection(validated)
+  })
+  ipcMain.handle('settings:asr-providers-upsert', async (event, patch: unknown) => {
+    requireSettings(event)
+    const p = validateAsrProviderUpsert(patch)
+    const saved = providerStore.upsertAsr({
+      id: p.id,
+      name: p.name,
+      engine: p.engine,
+      endpoint: p.endpoint,
+      model: p.model,
+      activate: p.activate,
+    })
+    if (p.clearApiKey || p.engine === 'local') {
+      credentialStore.setProviderToken(saved.id, '')
+    } else if (p.apiKey !== undefined && p.apiKey.trim().length > 0) {
+      credentialStore.setProviderToken(saved.id, p.apiKey.trim())
+    }
+    if (providerStore.getActiveAsrId() === saved.id && backendSupervisor.port && managedToken) {
+      await applyAsrProviderToBackend(saved, credentialStore.getProviderToken(saved.id))
+    }
+    return await settingsSnapshot()
+  })
+  ipcMain.handle('settings:asr-providers-activate', async (event, rawId: unknown) => {
+    requireSettings(event)
+    const id = validateProviderId(rawId)
+    const target = providerStore.activateAsr(id)
+    if (backendSupervisor.port && managedToken) {
+      await applyAsrProviderToBackend(target, credentialStore.getProviderToken(target.id))
+    }
+    return await settingsSnapshot()
+  })
+  ipcMain.handle('settings:asr-providers-delete', async (event, rawId: unknown) => {
+    requireSettings(event)
+    const id = validateProviderId(rawId)
+    const prevActiveId = providerStore.getActiveAsrId()
+    const { nextActive } = providerStore.removeAsr(id)
+    credentialStore.deleteProviderToken(id)
+    if (prevActiveId === id && nextActive && backendSupervisor.port && managedToken) {
+      await applyAsrProviderToBackend(nextActive, credentialStore.getProviderToken(nextActive.id))
+    }
+    return await settingsSnapshot()
+  })
+  ipcMain.handle('settings:asr-providers-test', async (event, input: unknown) => {
+    requireSettings(event)
+    const validated = validateAsrProviderTest(input)
+    return await testAsrConnection(validated)
+  })
+  ipcMain.handle('settings:tts-providers-upsert', async (event, patch: unknown) => {
+    requireSettings(event)
+    const p = validateTtsProviderUpsert(patch)
+    const saved = providerStore.upsertTts({
+      id: p.id,
+      name: p.name,
+      engine: p.engine,
+      model: p.model,
+      voice: p.voice,
+      workspace: p.workspace,
+      activate: p.activate,
+    })
+    if (p.clearApiKey || p.engine !== 'cloud') {
+      credentialStore.setProviderToken(saved.id, '')
+    } else if (p.apiKey !== undefined && p.apiKey.trim().length > 0) {
+      credentialStore.setProviderToken(saved.id, p.apiKey.trim())
+    }
+    if (providerStore.getActiveTtsId() === saved.id) {
+      applyTtsProviderToState(saved)
+    }
+    return await settingsSnapshot()
+  })
+  ipcMain.handle('settings:tts-providers-activate', async (event, rawId: unknown) => {
+    requireSettings(event)
+    const id = validateProviderId(rawId)
+    const target = providerStore.activateTts(id)
+    applyTtsProviderToState(target)
+    return await settingsSnapshot()
+  })
+  ipcMain.handle('settings:tts-providers-delete', async (event, rawId: unknown) => {
+    requireSettings(event)
+    const id = validateProviderId(rawId)
+    const prevActiveId = providerStore.getActiveTtsId()
+    const { nextActive } = providerStore.removeTts(id)
+    credentialStore.deleteProviderToken(id)
+    if (prevActiveId === id && nextActive) {
+      applyTtsProviderToState(nextActive)
+    }
+    return await settingsSnapshot()
   })
   ipcMain.handle('settings:request-permission', async (event, kind: unknown) => {
     requireSettings(event)

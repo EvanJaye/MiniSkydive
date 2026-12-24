@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
+  AsrProviderTestInput,
+  AsrProviderUpsertPatch,
   CaptureProbeResult,
   DesktopApi,
   DesktopState,
@@ -18,6 +20,7 @@ import type {
   SpikeAApi,
   SpikeAState,
   TrackProbeResult,
+  TtsProviderUpsertPatch,
   UiExtras,
 } from '../shared/types'
 
@@ -113,6 +116,20 @@ const settingsApi: SettingsApi = {
     ipcRenderer.invoke('settings:providers-activate', id) as Promise<SettingsSnapshot>,
   testProvider: (input: ProviderTestInput) =>
     ipcRenderer.invoke('settings:providers-test', input) as Promise<ProviderTestResult>,
+  upsertAsrProvider: (patch: AsrProviderUpsertPatch) =>
+    ipcRenderer.invoke('settings:asr-providers-upsert', patch) as Promise<SettingsSnapshot>,
+  deleteAsrProvider: (id: string) =>
+    ipcRenderer.invoke('settings:asr-providers-delete', id) as Promise<SettingsSnapshot>,
+  activateAsrProvider: (id: string) =>
+    ipcRenderer.invoke('settings:asr-providers-activate', id) as Promise<SettingsSnapshot>,
+  testAsrProvider: (input: AsrProviderTestInput) =>
+    ipcRenderer.invoke('settings:asr-providers-test', input) as Promise<ProviderTestResult>,
+  upsertTtsProvider: (patch: TtsProviderUpsertPatch) =>
+    ipcRenderer.invoke('settings:tts-providers-upsert', patch) as Promise<SettingsSnapshot>,
+  deleteTtsProvider: (id: string) =>
+    ipcRenderer.invoke('settings:tts-providers-delete', id) as Promise<SettingsSnapshot>,
+  activateTtsProvider: (id: string) =>
+    ipcRenderer.invoke('settings:tts-providers-activate', id) as Promise<SettingsSnapshot>,
   requestPermission: (kind: PermissionKind) =>
     ipcRenderer.invoke('settings:request-permission', kind) as Promise<void>,
   refreshPermissions: () => ipcRenderer.invoke('settings:refresh-permissions') as Promise<void>,

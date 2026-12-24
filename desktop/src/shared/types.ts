@@ -245,6 +245,72 @@ export interface ProviderTestResult {
   models?: string[]
 }
 
+export type AsrProviderEngine = 'local' | 'http'
+
+export interface AsrProviderProfile {
+  id: string
+  name: string
+  engine: AsrProviderEngine
+  endpoint: string
+  model: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface AsrProviderView extends AsrProviderProfile {
+  hasApiKey: boolean
+  isActive: boolean
+}
+
+export interface AsrProviderUpsertPatch {
+  id?: string
+  name: string
+  engine: AsrProviderEngine
+  endpoint: string
+  model: string
+  apiKey?: string
+  clearApiKey?: boolean
+  activate?: boolean
+}
+
+export interface AsrProviderTestInput {
+  id?: string
+  engine: AsrProviderEngine
+  endpoint: string
+  model: string
+  apiKey?: string
+}
+
+export type TtsProviderEngine = 'system' | 'kokoro' | 'qwen3-tts' | 'cloud'
+
+export interface TtsProviderProfile {
+  id: string
+  name: string
+  engine: TtsProviderEngine
+  model: string
+  voice: string
+  workspace: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface TtsProviderView extends TtsProviderProfile {
+  hasApiKey: boolean
+  isActive: boolean
+}
+
+export interface TtsProviderUpsertPatch {
+  id?: string
+  name: string
+  engine: TtsProviderEngine
+  model: string
+  voice: string
+  workspace?: string
+  apiKey?: string
+  clearApiKey?: boolean
+  activate?: boolean
+}
+
 export interface RuntimeConfigView {
   dialect: string
   baseUrl: string
@@ -278,6 +344,10 @@ export interface SettingsSnapshot {
   runtime: RuntimeConfigView | null
   providers: ModelProviderView[]
   activeProviderId: string | null
+  asrProviders: AsrProviderView[]
+  activeAsrProviderId: string | null
+  ttsProviders: TtsProviderView[]
+  activeTtsProviderId: string | null
   credentials: { hasLLMToken: boolean; hasASRToken: boolean }
   permissions: PermissionsSnapshot
   shortcuts: Record<string, string>
@@ -299,6 +369,13 @@ export interface SettingsApi {
   deleteProvider(id: string): Promise<SettingsSnapshot>
   activateProvider(id: string): Promise<SettingsSnapshot>
   testProvider(input: ProviderTestInput): Promise<ProviderTestResult>
+  upsertAsrProvider(patch: AsrProviderUpsertPatch): Promise<SettingsSnapshot>
+  deleteAsrProvider(id: string): Promise<SettingsSnapshot>
+  activateAsrProvider(id: string): Promise<SettingsSnapshot>
+  testAsrProvider(input: AsrProviderTestInput): Promise<ProviderTestResult>
+  upsertTtsProvider(patch: TtsProviderUpsertPatch): Promise<SettingsSnapshot>
+  deleteTtsProvider(id: string): Promise<SettingsSnapshot>
+  activateTtsProvider(id: string): Promise<SettingsSnapshot>
   requestPermission(kind: PermissionKind): Promise<void>
   refreshPermissions(): Promise<void>
   openSystemSettings(kind: PermissionKind): Promise<void>

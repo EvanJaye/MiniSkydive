@@ -5,7 +5,13 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { CredentialStore } from '../src/main/credentials.ts'
 import { ProviderStore } from '../src/main/providers.ts'
-import { validateProviderTest, validateProviderUpsert } from '../src/main/ipc.ts'
+import {
+  validateAsrProviderTest,
+  validateAsrProviderUpsert,
+  validateProviderTest,
+  validateProviderUpsert,
+  validateTtsProviderUpsert,
+} from '../src/main/ipc.ts'
 
 test('ProviderStore CRUD, atomic private write, and active switching', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'ms-providers-'))
@@ -126,4 +132,59 @@ test('IPC validators enforce provider schemas strictly', () => {
   assert.throws(() => validateProviderUpsert({ name: 'x', dialect: 'bad', baseUrl: '', model: '' }))
   assert.throws(() => validateProviderUpsert({ name: 'x', dialect: 'openai', baseUrl: '', model: '', evil: 1 }))
   assert.throws(() => validateProviderTest({ dialect: 'openai', baseUrl: 'http://x', model: 'm', bad: true }))
+})
+
+test('ProviderStore manages ASR and TTS providers and preserves LLM providers', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ms-asr-tts-'))
+  const store = new ProviderStore(path.join(dir, 'providers.json'))
+  const llm = store.upsert({
+    name: 'mrouter',
+    dialect: 'openai',
+    baseUrl: 'http://192.168.72.11:8080/v1',
+    model: 'qwen4-35b-a3b-ultra',
+    activate: true,
+  })
+
+  // Migrate ASR & TTS without touching LLM
+  const migAsr = store.migrateAsrIfNeeded({ asrMode: 'local', localASRModel: 'FunAudioLLM/SenseVoiceSmall' }, false, () => {})
+  assert.ok(migAsr)
+  assert.equal(migAsr.engine, 'local')
+  assert.equal(store.getActiveId(), llm.id)
+
+  const migTts = store.migrateTtsIfNeeded({ speechEngine: 'system', speechVoice: '' })
+  assert.ok(migTts)
+  assert.equal(migTts.engine, 'system')
+
+  // Add remote ASR & activate
+  const remoteAsr = store.upsertAsr({
+    name: 'siliconflow-asr',
+    engine: 'http',
+    endpoint: 'https://api.siliconflow.cn/v1/audio/transcriptions',
+    model: 'FunAudioLLM/SenseVoiceSmall',
+    activate: true,
+  })
+  assert.equal(store.getActiveAsrId(), remoteAsr.id)
+  assert.equal(store.getAllAsr().length, 2)
+
+  // Add cloud TTS & activate
+  const cloudTts = store.upsertTts({
+    name: 'cosyvoice',
+    engine: 'cloud',
+    model: 'cosyvoice-v3-flash',
+    voice: 'longanyang',
+    workspace: 'ws-1',
+    activate: true,
+  })
+  assert.equal(store.getActiveTtsId(), cloudTts.id)
+
+  // Reload preserves all three sections
+  const reloaded = new ProviderStore(store.filePath)
+  assert.equal(reloaded.getActiveId(), llm.id)
+  assert.equal(reloaded.getActiveAsrId(), remoteAsr.id)
+  assert.equal(reloaded.getActiveTtsId(), cloudTts.id)
+
+  // Validators reject invalid payloads
+  assert.throws(() => validateAsrProviderUpsert({ name: 'x', engine: 'bad', endpoint: '', model: 'm' }))
+  assert.throws(() => validateAsrProviderTest({ engine: 'http', endpoint: 'http://x', model: 'm', extra: 1 }))
+  assert.throws(() => validateTtsProviderUpsert({ name: 'x', engine: 'invalid', model: '', voice: '' }))
 })
