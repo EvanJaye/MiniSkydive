@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { uiText } from '../../i18n'
+import { CloseIcon } from '../../src/components/Icons'
 import type {
   ModelProviderView,
   ProviderDialect,
@@ -415,7 +416,7 @@ export function ProvidersSection({ lang, providers, onUpdated, onError }: Props)
                 aria-label={t('provider.cancel')}
                 onClick={() => setModalOpen(false)}
               >
-                ×
+                <CloseIcon size={10} />
               </button>
             </div>
 

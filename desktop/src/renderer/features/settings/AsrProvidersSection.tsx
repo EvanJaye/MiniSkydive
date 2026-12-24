@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { uiText } from '../../i18n'
+import { CloseIcon } from '../../src/components/Icons'
 import type {
   AsrProviderEngine,
   AsrProviderView,
@@ -278,7 +279,7 @@ export function AsrProvidersSection({ lang, providers, onUpdated, onError }: Pro
             <div className="ms-modal-header">
               <span>{draft.id ? t('asr.modalEdit') : t('asr.modalAdd')}</span>
               <button type="button" className="ms-icon-close" aria-label={t('provider.cancel')} onClick={() => setModalOpen(false)}>
-                ×
+                <CloseIcon size={10} />
               </button>
             </div>
 

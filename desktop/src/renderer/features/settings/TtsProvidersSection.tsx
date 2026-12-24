@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { uiText } from '../../i18n'
+import { CloseIcon } from '../../src/components/Icons'
 import type {
   SettingsSnapshot,
   TtsProviderEngine,
@@ -302,7 +303,7 @@ export function TtsProvidersSection({
             <div className="ms-modal-header">
               <span>{draft.id ? t('tts.modalEdit') : t('tts.modalAdd')}</span>
               <button type="button" className="ms-icon-close" aria-label={t('provider.cancel')} onClick={() => setModalOpen(false)}>
-                ×
+                <CloseIcon size={10} />
               </button>
             </div>
 

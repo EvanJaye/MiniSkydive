@@ -85,8 +85,8 @@ export function HistoryView(): React.JSX.Element {
                     {uiText(lang, 'companion.stop')}
                   </button>
                 ) : (
-                  <button type="button" className="ms-btn-secondary" onClick={() => void act('activate', task.taskId)}>
-                    ↻
+                  <button type="button" className="ms-btn-secondary ms-btn-icon-only" aria-label="Run again" onClick={() => void act('activate', task.taskId)}>
+                    <RefreshIcon size={12} />
                   </button>
                 )}
               </div>

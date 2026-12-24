@@ -86,6 +86,7 @@ export function SettingsView(): React.JSX.Element {
   const [adbSerial, setAdbSerial] = useState('')
   const [banner, setBanner] = useState<{ text: string; ok: boolean } | null>(null)
   const [shortcutMsg, setShortcutMsg] = useState<string | null>(null)
+  const [scrolled, setScrolled] = useState(false)
 
   useEffect(() => {
     void load()
@@ -186,16 +187,19 @@ export function SettingsView(): React.JSX.Element {
 
   const unsupported = snap.unsupported
 
-  const navItems: Array<{ id: SectionTab; label: string; color: string; icon: React.JSX.Element }> = [
-    { id: 'api', label: t('tab.api'), color: 'var(--ms-sky)', icon: <KeyIcon size={12} /> },
-    { id: 'general', label: t('tab.general'), color: '#6b7280', icon: <GearIcon size={12} /> },
-    { id: 'permissions', label: t('tab.permissions'), color: 'var(--ms-emerald)', icon: <LockIcon size={12} /> },
-    { id: 'shortcuts', label: t('tab.shortcuts'), color: '#6b7280', icon: <CommandIcon size={12} /> },
+  const navItems: Array<{ id: SectionTab; label: string; badgeClass: string; icon: React.JSX.Element }> = [
+    { id: 'api', label: t('tab.api'), badgeClass: 'is-api', icon: <KeyIcon size={12} /> },
+    { id: 'general', label: t('tab.general'), badgeClass: 'is-general', icon: <GearIcon size={12} /> },
+    { id: 'permissions', label: t('tab.permissions'), badgeClass: 'is-permissions', icon: <LockIcon size={12} /> },
+    { id: 'shortcuts', label: t('tab.shortcuts'), badgeClass: 'is-shortcuts', icon: <CommandIcon size={12} /> },
   ]
+  const activeNav = navItems.find((item) => item.id === tab) ?? navItems[0]
 
   return (
     <div className="ms-settings-shell">
       <aside className="ms-settings-sidebar">
+        <div className="ms-sidebar-drag-cap" aria-hidden="true" />
+        <div className="ms-sidebar-brand">MiniSkydive</div>
         {navItems.map((item) => (
           <button
             key={item.id}
@@ -203,7 +207,7 @@ export function SettingsView(): React.JSX.Element {
             className={`ms-nav-item ${tab === item.id ? 'is-selected' : ''}`}
             onClick={() => setTab(item.id)}
           >
-            <span className="ms-nav-badge" style={{ background: item.color }}>
+            <span className={`ms-nav-badge ${item.badgeClass}`}>
               {item.icon}
             </span>
             <span>{item.label}</span>
@@ -211,7 +215,16 @@ export function SettingsView(): React.JSX.Element {
         ))}
       </aside>
 
-      <main className="ms-settings-detail">
+      <main
+        className="ms-settings-detail"
+        onScroll={(e) => {
+          const next = e.currentTarget.scrollTop > 10
+          if (next !== scrolled) setScrolled(next)
+        }}
+      >
+        <header className={`ms-settings-topbar ${scrolled ? 'is-scrolled' : ''}`}>
+          <h1 className="ms-settings-title">{activeNav.label}</h1>
+        </header>
         {unsupported.length > 0 && (
           <div className="ms-inline-notice">
             Unsupported on this platform: {unsupported.join(', ')}

@@ -734,6 +734,17 @@ function createTray(): void {
   updateTray()
 }
 
+function macGlassWindowOptions(): Partial<Electron.BrowserWindowConstructorOptions> {
+  if (process.platform !== 'darwin') return {}
+  return {
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 18 },
+    vibrancy: 'under-window',
+    visualEffectState: 'active',
+    backgroundColor: '#00000000',
+  }
+}
+
 function openSettingsWindow(): void {
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     settingsWindow.show()
@@ -742,11 +753,12 @@ function openSettingsWindow(): void {
   }
   settingsWindow = new BrowserWindow({
     useContentSize: true,
-    width: 680,
-    height: 500,
-    minWidth: 640,
-    minHeight: 460,
+    width: 760,
+    height: 560,
+    minWidth: 680,
+    minHeight: 480,
     title: 'MiniSkydive Settings',
+    ...macGlassWindowOptions(),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
@@ -773,6 +785,7 @@ function openHistoryWindow(): void {
     minWidth: 560,
     minHeight: 440,
     title: 'MiniSkydive History',
+    ...macGlassWindowOptions(),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
@@ -1212,7 +1225,7 @@ async function setDrawMode(on: boolean): Promise<void> {
 function createCompanionWindow(): void {
   if (companionWindow) return
   const display = screen.getPrimaryDisplay()
-  const size = { width: 596, height: 84 }
+  const size = { width: 632, height: 112 }
   const saved = loadCompanionOrigin()
   const origin = saved
     ? clampCompanionBounds({ ...saved, ...size }, screen.getAllDisplays().map((d) => d.workArea)) ?? saved
@@ -1431,7 +1444,7 @@ function registerDesktopIpc(): void {
     )
     if (!companionWindow || companionWindow.isDestroyed()) return
     if (typeof height !== 'number' || !Number.isFinite(height)) return
-    const targetH = Math.max(78, Math.min(540, Math.round(height)))
+    const targetH = Math.max(108, Math.min(580, Math.round(height)))
     const bounds = companionWindow.getBounds()
     if (bounds.height === targetH) return
     const bottomY = bounds.y + bounds.height
@@ -1920,11 +1933,12 @@ function loadRenderer(window: BrowserWindow, hash?: string): void {
 
 function createWorkbenchWindow(): void {
   workbenchWindow = new BrowserWindow({
-    width: spikeUI ? 980 : 740,
-    height: spikeUI ? 860 : 610,
-    minWidth: spikeUI ? 840 : 560,
-    minHeight: spikeUI ? 640 : 460,
+    width: spikeUI ? 980 : 760,
+    height: spikeUI ? 860 : 620,
+    minWidth: spikeUI ? 840 : 580,
+    minHeight: spikeUI ? 640 : 480,
     title: 'MiniSkydive',
+    ...(spikeUI ? {} : macGlassWindowOptions()),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
