@@ -213,4 +213,22 @@ struct MiniSkydiveKitTests {
         engine.stop()
         #expect(engine.isRunning == false)
     }
+
+    @Test("Task records stay unique across sessions and a new session ends stale active tasks")
+    func taskRecordsAcrossSessions() {
+        let old = TaskRecord(id: "1", title: "Fill the sheet", state: "active", sessionId: "s_old")
+        let new = TaskRecord(id: "1", title: "Open the browser", state: "active", sessionId: "s_new")
+        #expect(old.id != new.id)
+        #expect(old.serverId == "1" && new.serverId == "1")
+        #expect(TaskRecord(id: "7", title: "No session", state: "done").id == "7")
+
+        var tasks = [old, TaskRecord(id: "2", title: "Done", state: "done", sessionId: "s_old")]
+        tasks.markActiveInterrupted(note: "Interrupted")
+        tasks.markActiveInterrupted(note: "Interrupted")
+        #expect(tasks.allSatisfy { !$0.isActive })
+        #expect(tasks[0].state == "stopped")
+        #expect(tasks[0].notes == ["Interrupted"])
+        #expect(tasks[1].state == "done")
+        #expect(tasks[1].notes.isEmpty)
+    }
 }

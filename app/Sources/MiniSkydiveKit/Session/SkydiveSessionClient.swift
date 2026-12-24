@@ -118,6 +118,16 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         sendJSON(type: type, data: ["task_id": taskId])
     }
 
+    /// Task ids only exist in the session that created them. For a task from an earlier session,
+    /// "task.activate" (Run Again) sends its title as a new request; other actions have nothing to act on.
+    public func sendTaskAction(_ type: String, task: TaskRecord) {
+        if task.sessionId.isEmpty || task.sessionId == sessionId {
+            sendTaskAction(type, taskId: task.serverId)
+        } else if type == "task.activate" {
+            sendText(task.title)
+        }
+    }
+
     // MARK: - HTTP Runtime Config (/v1/config)
 
     public static func httpBaseURL(from wsURL: URL) -> URL {
@@ -534,7 +544,8 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                 id: tid,
                 title: (d["title"] as? String) ?? "Task",
                 state: (d["state"] as? String) ?? "active",
-                notes: (d["notes"] as? [String]) ?? []
+                notes: (d["notes"] as? [String]) ?? [],
+                sessionId: sessionId
             )
             notifyMain { $0.sessionDidUpdateTask(record) }
 

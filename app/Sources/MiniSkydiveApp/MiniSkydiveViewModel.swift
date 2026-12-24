@@ -444,11 +444,11 @@ final class MiniSkydiveViewModel: ObservableObject {
     }
 
     func rerunTask(_ task: TaskRecord) {
-        session.sendTaskAction("task.activate", taskId: task.id)
+        session.sendTaskAction("task.activate", task: task)
     }
 
     func dismissTask(_ task: TaskRecord) {
-        session.sendTaskAction("task.dismiss", taskId: task.id)
+        session.sendTaskAction("task.dismiss", task: task)
         if activeTask?.id == task.id {
             activeTask = nil
         }
@@ -617,6 +617,10 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
             self.connection = status
             self.connectionNote = (status == .connected) ? nil : detail
             if status == .connected {
+                // `.connected` is sent on session.created: the new session has no tasks yet, so tasks still
+                // active from a dropped connection would otherwise keep the bar busy forever.
+                self.tasks.markActiveInterrupted(note: "Interrupted: the connection to the brain was lost.")
+                self.activeTask = nil
                 await self.syncConfigFromBackend()
             }
         }

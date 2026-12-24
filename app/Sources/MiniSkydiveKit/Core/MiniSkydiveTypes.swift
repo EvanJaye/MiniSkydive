@@ -66,14 +66,20 @@ public struct DisplayDescriptor: Codable, Equatable, Sendable {
 }
 
 public struct TaskRecord: Identifiable, Equatable, Sendable {
+    /// Unique across sessions ("<session>/<task id>"): the brain numbers tasks from 1 in every new session.
     public let id: String
+    /// The brain's own task id. It only exists inside `sessionId`.
+    public let serverId: String
+    public let sessionId: String
     public var title: String
     public var state: String // "active" | "done" | "stopped"
     public var notes: [String]
     public var updatedAt: Date
 
-    public init(id: String, title: String, state: String, notes: [String] = [], updatedAt: Date = Date()) {
-        self.id = id
+    public init(id: String, title: String, state: String, notes: [String] = [], updatedAt: Date = Date(), sessionId: String = "") {
+        self.id = sessionId.isEmpty ? id : "\(sessionId)/\(id)"
+        self.serverId = id
+        self.sessionId = sessionId
         self.title = title
         self.state = state
         self.notes = notes
@@ -81,6 +87,20 @@ public struct TaskRecord: Identifiable, Equatable, Sendable {
     }
 
     public var isActive: Bool { state == "active" }
+}
+
+extension Array where Element == TaskRecord {
+    /// A new `/v1/session` starts with no tasks, so a task that is still active here belongs to a dropped
+    /// connection and will never receive its final `task.updated`. Mark it stopped instead of leaving it running.
+    public mutating func markActiveInterrupted(note: String) {
+        for index in indices where self[index].isActive {
+            self[index].state = "stopped"
+            if !self[index].notes.contains(note) {
+                self[index].notes.append(note)
+            }
+            self[index].updatedAt = Date()
+        }
+    }
 }
 
 public struct LiveBubble: Equatable, Sendable {
