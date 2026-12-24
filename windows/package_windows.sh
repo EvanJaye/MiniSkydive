@@ -24,6 +24,13 @@ rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude '*.pyo' --exclude '
   "$ROOT/src" "$PKG/"
 rsync -a --exclude '.DS_Store' "$ROOT/plugin" "$PKG/"
 cp "$ROOT/windows/miniskydive_win.py" "$PKG/windows/miniskydive_win.py"
+cp "$ROOT/windows/ui_i18n.py" "$PKG/windows/ui_i18n.py"
+cp "$ROOT/windows/ui_theme.py" "$PKG/windows/ui_theme.py"
+cp "$ROOT/windows/ui_glass.py" "$PKG/windows/ui_glass.py"
+cp "$ROOT/windows/ui_components.py" "$PKG/windows/ui_components.py"
+if [ -f "$ROOT/assets/logo.png" ]; then
+  cp "$ROOT/assets/logo.png" "$PKG/assets/logo.png"
+fi
 cp "$ROOT/windows/install_windows.bat" "$PKG/windows/install_windows.bat"
 cp "$ROOT/windows/start_windows.bat" "$PKG/windows/start_windows.bat"
 cp "$ROOT/windows/build_exe.bat" "$PKG/build_exe.bat"
@@ -65,6 +72,11 @@ unzip -qo "$CACHED_UV_ZIP" -d "$PKG/runtime"
 
 if [ -x "$ROOT/.venv/bin/python" ]; then
   SILERO_ONNX="$("$ROOT/.venv/bin/python" -c 'from skydive_agent.audio.vad import _locate_silero_onnx; print(_locate_silero_onnx())' 2>/dev/null || true)"
+  if [ -z "$SILERO_ONNX" ] || [ ! -f "$SILERO_ONNX" ]; then
+    echo "[..] silero-vad is missing from the build venv; installing it (--no-deps)..."
+    "$ROOT/.venv/bin/python" -m pip install --quiet --no-deps silero-vad || true
+    SILERO_ONNX="$("$ROOT/.venv/bin/python" -c 'from skydive_agent.audio.vad import _locate_silero_onnx; print(_locate_silero_onnx())' 2>/dev/null || true)"
+  fi
   if [ -n "$SILERO_ONNX" ] && [ -f "$SILERO_ONNX" ]; then
     cp "$SILERO_ONNX" "$PKG/models/silero_vad.onnx"
   fi
@@ -88,6 +100,11 @@ if im is None:
     d.ellipse([68, 68, 188, 188], fill=(56, 189, 248, 255))
 im.save(out_ico, format="ICO", sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)])
 PY
+fi
+# Never ship a package without the VAD model (config.toml defaults to backend = "silero").
+if [ ! -s "$PKG/models/silero_vad.onnx" ]; then
+  echo "[ERR] models/silero_vad.onnx is missing; run: .venv/bin/python -m pip install --no-deps silero-vad" >&2
+  exit 1
 fi
 
 # Self-bootstrapping PowerShell runtime provisioner (auto-fetches standalone Python 3.12 via uv if Python isn't installed!)
