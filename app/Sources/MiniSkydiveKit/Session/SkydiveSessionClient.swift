@@ -14,6 +14,24 @@ public enum ReplySource: String {
     }
 }
 
+/// Observable result of submitting text to the current v1 session.
+public enum TextSubmitResult: Equatable, Sendable {
+    /// The envelope was accepted for delivery on the open WebSocket.
+    case accepted
+    /// Text was empty after trimming whitespace.
+    case emptyText
+    /// No session is active (never connected, or `disconnect()` was called).
+    case offline
+    /// A session is connecting/reconnecting; the WebSocket is not open.
+    case notConnected
+    /// The WebSocket is open but `session.created` has not been confirmed yet.
+    case sessionNotReady
+    /// URLSession reported a send failure; the client schedules a reconnect.
+    case sendFailed
+    /// The outbound envelope could not be encoded locally.
+    case encodingFailed
+}
+
 /// Callbacks delivered on the main queue from `SkydiveSessionClient`.
 public protocol SkydiveSessionDelegate: AnyObject {
     func sessionDidChangeConnection(_ status: ConnectionStatus, detail: String?)
@@ -54,6 +72,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     private var webSocket: URLSessionWebSocketTask?
     private var isSocketOpen: Bool = false
     private var wsURL: URL
+    private var authToken: String = ""
     private var driveMode: Bool = true
     public var wakeMode = false
     public static let defaultWakeWord = "你好贾维斯"
@@ -86,8 +105,23 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         stateLock.withLock { wsURL = url }
     }
 
+    /// T7: per-launch managed-mode token sent as the `X-Skydive-Token` header.
+    public func setAuthToken(_ token: String?) {
+        stateLock.withLock { authToken = token ?? "" }
+    }
+
+    /// Session id from the last `session.created` (empty before the handshake).
+    /// T4: SessionHost waits for this before answering `session.open`.
+    public var currentSessionId: String {
+        stateLock.withLock { sessionId }
+    }
+
     public func setDriveMode(_ enabled: Bool) {
-        driveMode = enabled
+        stateLock.withLock { driveMode = enabled }
+    }
+
+    public var isDriveModeEnabled: Bool {
+        stateLock.withLock { driveMode }
     }
 
     public func setIncludeOwnWindows(_ include: Bool) {
@@ -104,6 +138,8 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
             self.driveMode = driveMode
             self.includeOwnWindows = includeOwnWindows
             self.isStopped = false
+            reconnectTask?.cancel()
+            reconnectTask = nil
             self.reconnectAttempt = 0
         }
         openSocket()
@@ -158,10 +194,91 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         sendJSON(type: "wake.ready", data: ["token": token])
     }
 
-    public func sendText(_ text: String) {
+    @discardableResult
+    public func sendText(_ text: String) -> TextSubmitResult {
+        switch preparedTextSubmission(text) {
+        case .rejected(let result):
+            return result
+        case .envelope(let ws, let message):
+            ws.send(.string(message)) { [weak self] error in
+                if let error {
+                    self?.scheduleReconnect(for: ws, reason: error.localizedDescription)
+                }
+            }
+            return .accepted
+        }
+    }
+
+    /// Async text submission with an observable result.
+    /// `.accepted` only means the envelope was handed to the WebSocket; task results arrive via delegate events.
+    public func submitText(_ text: String) async -> TextSubmitResult {
+        switch preparedTextSubmission(text) {
+        case .rejected(let result):
+            return result
+        case .envelope(let ws, let message):
+            if let hook = testTextSubmitHook {
+                do {
+                    try await hook(message)
+                    return .accepted
+                } catch {
+                    scheduleReconnect(for: ws, reason: error.localizedDescription)
+                    return .sendFailed
+                }
+            }
+            do {
+                try await ws.send(.string(message))
+                return .accepted
+            } catch {
+                scheduleReconnect(for: ws, reason: error.localizedDescription)
+                return .sendFailed
+            }
+        }
+    }
+
+    private enum PreparedTextSubmission {
+        case envelope(URLSessionWebSocketTask, String)
+        case rejected(TextSubmitResult)
+    }
+
+    /// Shared gating for both the legacy fire-and-forget `sendText` and the async `submitText`.
+    private func preparedTextSubmission(_ text: String) -> PreparedTextSubmission {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        sendJSON(type: "input.text.append", data: ["text": trimmed])
+        guard !trimmed.isEmpty else { return .rejected(.emptyText) }
+        return stateLock.withLock {
+            if isStopped { return .rejected(.offline) }
+            guard isSocketOpen else { return .rejected(.notConnected) }
+            guard !sessionId.isEmpty else { return .rejected(.sessionNotReady) }
+            guard let ws = webSocket else { return .rejected(.notConnected) }
+            let envelope: [String: Any] = [
+                "type": "input.text.append",
+                "id": "cli_\(UUID().uuidString.prefix(12))",
+                "session": sessionId,
+                "ts": max(0, CFAbsoluteTimeGetCurrent() - sessionStartTime),
+                "data": ["text": trimmed],
+            ]
+            guard let encoded = try? JSONSerialization.data(withJSONObject: envelope),
+                  let message = String(data: encoded, encoding: .utf8) else {
+                return .rejected(.encodingFailed)
+            }
+            return .envelope(ws, message)
+        }
+    }
+
+    // MARK: - Internal test hooks (used by MiniSkydiveTests)
+
+    /// When set, `submitText` uses this closure instead of `URLSessionWebSocketTask.send`.
+    var testTextSubmitHook: ((String) async throws -> Void)?
+
+    /// Forces the connection flags so submit gating can be tested without a live socket.
+    func testSetConnectionState(stopped: Bool, socketOpen: Bool, sessionId: String) {
+        stateLock.withLock {
+            isStopped = stopped
+            isSocketOpen = socketOpen
+            self.sessionId = sessionId
+            if socketOpen && webSocket == nil {
+                webSocket = urlSession.webSocketTask(with: wsURL)
+            }
+        }
     }
 
     public func sendStop(scope: String = "user") {
@@ -285,8 +402,8 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     // MARK: - Internal Socket Management
 
     private func openSocket() {
-        let (shouldOpen, previousTask, url) = stateLock.withLock { () -> (Bool, URLSessionWebSocketTask?, URL) in
-            guard !isStopped else { return (false, nil, wsURL) }
+        let (shouldOpen, previousTask, url, token) = stateLock.withLock { () -> (Bool, URLSessionWebSocketTask?, URL, String) in
+            guard !isStopped else { return (false, nil, wsURL, "") }
             receiveTask?.cancel()
             receiveTask = nil
             let prev = webSocket
@@ -294,14 +411,18 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
             isSocketOpen = false
             sessionStartTime = CFAbsoluteTimeGetCurrent()
             audioSeq = 0
-            return (true, prev, wsURL)
+            return (true, prev, wsURL, authToken)
         }
         guard shouldOpen else { return }
         previousTask?.cancel(with: .goingAway, reason: nil)
 
         notifyMain { $0.sessionDidChangeConnection(.connecting, detail: "Connecting to \(url.host ?? "127.0.0.1")") }
 
-        let task = urlSession.webSocketTask(with: url)
+        var request = URLRequest(url: url)
+        if !token.isEmpty {
+            request.setValue(token, forHTTPHeaderField: "X-Skydive-Token")
+        }
+        let task = urlSession.webSocketTask(with: request)
         task.maximumMessageSize = 32 * 1024 * 1024
         let installed = stateLock.withLock { () -> Bool in
             guard !isStopped else { return false }
@@ -583,6 +704,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
             let sid = (d["session"] as? String) ?? ""
             let shouldStartLive = stateLock.withLock { () -> Bool in
                 sessionId = sid
+                if d["mode"] as? String == "dry-run" { driveMode = false }
                 return !isStopped && wantLive
             }
             notifyMain { $0.sessionDidChangeConnection(.connected, detail: d["provider"] as? String) }
@@ -727,6 +849,10 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                 guard let self else { return }
                 var results: [[String: Any]] = []
                 for cmd in cmds {
+                    if cmd.mode == "drive" && !self.isDriveModeEnabled {
+                        results.append(["cmd_id": cmd.cmdId, "ok": false, "error": "drive_disabled"])
+                        continue
+                    }
                     let frameSz = self.screenCapture.latestFrameSize
                     let dispId = self.screenCapture.activeDisplayId
                     if let display = cmd.displayId, display != Int(dispId) || !self.screenCapture.isCapturing {

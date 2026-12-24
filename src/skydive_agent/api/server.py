@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import copy
+import hmac
 import json
 import os
 import re
@@ -157,12 +158,48 @@ def _extract_session_id(conn: Request | WebSocket, body: dict[str, Any] | None =
     return None
 
 
+MANAGED_TOKEN_HEADER = "x-skydive-token"
+
+
+class ManagedAuthMiddleware:
+    """T6 managed mode gate: per-launch header token + reject browser Origin.
+
+    Applies to HTTP and WebSocket alike (including /health and /console).
+    """
+
+    def __init__(self, app: Any, token: str) -> None:
+        self.app = app
+        self.token = token
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") in ("http", "websocket"):
+            headers: dict[str, str] = {}
+            for key, value in scope.get("headers", []):
+                try:
+                    headers[key.decode("latin-1").lower()] = value.decode("latin-1")
+                except Exception:
+                    continue
+            origin = headers.get("origin")
+            supplied = headers.get(MANAGED_TOKEN_HEADER, "")
+            if origin is not None or not hmac.compare_digest(str(supplied), str(self.token)):
+                if scope["type"] == "http":
+                    response = JSONResponse(
+                        {"error": "forbidden_origin" if origin is not None else "unauthorized"},
+                        status_code=403 if origin is not None else 401,
+                    )
+                    await response(scope, receive, send)
+                else:
+                    await send({"type": "websocket.close", "code": 1008})
+                return
+        await self.app(scope, receive, send)
+
+
 def _is_loopback_request(req: Request | WebSocket) -> bool:
     host = (req.client.host if req.client else "") or ""
     return host in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost", "testclient")
 
 
-def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None = None) -> Starlette:
+def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None = None, managed_token: str | None = None) -> Starlette:
     rt = runtime or SkyDiveRuntime(cfg)
     sessions = SessionManager(rt)
 
@@ -562,7 +599,7 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
             target.unsubscribe(q)
 
     async def skydive_session_ws(ws: WebSocket) -> None:
-        session = SkydiveAppSession(ws, rt)
+        session = SkydiveAppSession(ws, rt, managed=managed_token is not None)
         sessions.register_app_session(session)
         try:
             await session.run()
@@ -640,6 +677,19 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
             im.save(buf, format="JPEG", quality=60)
             return Response(buf.getvalue(), media_type="image/jpeg")
 
+    async def get_drive_lock(_req: Request) -> JSONResponse:
+        from .skydive_session import drive_lock_path, read_drive_lock
+
+        path = drive_lock_path()
+        holder = read_drive_lock(path)
+        alive = bool(holder and holder.get("pidAlive"))
+        return JSONResponse({
+            "path": str(path),
+            "locked": alive,
+            "holder": holder if alive else None,
+            "stale": bool(holder and not alive),
+        })
+
     async def shutdown_server(req: Request) -> JSONResponse:
         if not _is_loopback_request(req):
             return JSONResponse({"ok": False, "error": "loopback_only"}, status_code=403)
@@ -685,6 +735,7 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
             Route("/health", health, methods=["GET"]),
             Route("/v1/shutdown", shutdown_server, methods=["POST"]),
             Route("/v1/device", get_device, methods=["GET"]),
+            Route("/v1/device/drive-lock", get_drive_lock, methods=["GET"]),
             Route("/v1/device", set_device, methods=["POST"]),
             Route("/v1/device/screenshot.jpg", device_screenshot, methods=["GET"]),
             Route("/v1/config", get_config, methods=["GET"]),
@@ -705,4 +756,7 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
     )
     app.state.runtime = rt
     app.state.sessions = sessions
+    app.state.managed = managed_token is not None
+    if managed_token:
+        app.add_middleware(ManagedAuthMiddleware, token=managed_token)
     return app

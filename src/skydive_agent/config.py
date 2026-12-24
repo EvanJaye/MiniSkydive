@@ -231,7 +231,8 @@ def load_config(path: str | Path | None = None) -> AppConfig:
         p = Path(path).expanduser().resolve()
         in_app_bundle = ".app/Contents/" in p.as_posix()
         if in_app_bundle:
-            _load_local_env(_default_user_data_dir() / ".env.local")
+            support = os.environ.get("SKYDIVE_SUPPORT_DIR")
+            _load_local_env((Path(support) if support else _default_user_data_dir()) / ".env.local")
         _load_local_env(p.parent / ".env.local")
         with p.open("rb") as fh:
             raw = tomllib.load(fh)
@@ -250,6 +251,8 @@ def load_config(path: str | Path | None = None) -> AppConfig:
             if cwd is None or not os.access(cwd, os.W_OK):
                 cfg.context.runs_dir = str((_default_user_data_dir() / runs_p).resolve())
 
+    if v := os.environ.get("SKYDIVE_RUNS_DIR"):
+        cfg.context.runs_dir = str(Path(v).expanduser().resolve())
     if v := os.environ.get("SKYDIVE_DS_HOST"):
         cfg.server.host = v
     if v := os.environ.get("SKYDIVE_DS_PORT"):

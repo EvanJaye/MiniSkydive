@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import io
 import json
+import os
 import sys
 import uvicorn
 from PIL import Image, ImageDraw
@@ -15,6 +16,53 @@ from .audio.asr import MockASR
 from .audio.asr_server import ASRServerConfig, create_asr_app
 from .audio.mic import list_input_devices, run_voice_client
 from .config import load_config
+
+
+MANAGED_READY_PREFIX = "SKYDIVE_MANAGED_READY "
+
+
+def _managed_parent_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+async def _serve_managed(app, host: str, port: int, parent_pid: int) -> None:
+    """Managed desktop launch: 127.0.0.1 only, stdout port report, parent watchdog."""
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False)
+    server = uvicorn.Server(config)
+
+    async def announce_port() -> None:
+        while not server.started and not server.should_exit:
+            await asyncio.sleep(0.02)
+        if server.servers and server.servers[0].sockets:
+            actual = int(server.servers[0].sockets[0].getsockname()[1])
+            # Controlled channel to the parent process: one JSON line on stdout.
+            print(MANAGED_READY_PREFIX + json.dumps({"host": host, "port": actual}), flush=True)
+
+    async def watch_parent() -> None:
+        while not server.should_exit:
+            if os.getppid() != parent_pid or not _managed_parent_alive(parent_pid):
+                server.should_exit = True
+                return
+            await asyncio.sleep(0.25)
+
+    announce_task = asyncio.create_task(announce_port())
+    watch_task = asyncio.create_task(watch_parent())
+    try:
+        await server.serve()
+    finally:
+        for task in (announce_task, watch_task):
+            task.cancel()
+        await asyncio.gather(announce_task, watch_task, return_exceptions=True)
 
 
 def _make_synthetic_screen(label: str = "Desktop Ready") -> bytes:
@@ -59,6 +107,7 @@ def main(argv: list[str] | None = None) -> None:
         help="Control target device: auto (host OS), macos, windows, linux, or android/phone (ADB)",
     )
     s.add_argument("--adb-serial", help="Specific Android ADB serial (e.g. emulator-5554 or 192.168.1.20:5555)")
+    s.add_argument("--managed", action="store_true", help="Managed desktop mode: loopback + env launch token + stdout port report")
 
     a = sub.add_parser("asr-serve", help="Start Qwen3-ASR-1.7B HTTP + WS streaming ASR server")
     a.add_argument("--host", default="127.0.0.1")
@@ -111,6 +160,21 @@ def main(argv: list[str] | None = None) -> None:
             cfg.agent.device_target = "android" if args.target == "phone" else args.target
         if args.adb_serial:
             cfg.agent.adb_serial = args.adb_serial
+        if args.managed:
+            token = os.environ.get("SKYDIVE_MANAGED_TOKEN", "").strip()
+            if len(token) < 16:
+                print("serve --managed requires SKYDIVE_MANAGED_TOKEN (>=16 chars) in the environment", file=sys.stderr)
+                raise SystemExit(2)
+            host = "127.0.0.1"
+            port = args.port if args.port is not None else 0
+            raw_parent = os.environ.get("SKYDIVE_MANAGED_PARENT_PID", "").strip()
+            parent_pid = int(raw_parent) if raw_parent.isdigit() else os.getppid()
+            app = create_app(cfg, managed_token=token)
+            try:
+                asyncio.run(_serve_managed(app, host, port, parent_pid))
+            except KeyboardInterrupt:
+                pass
+            return
         uvicorn.run(create_app(cfg), host=cfg.server.host, port=cfg.server.port)
         return
 

@@ -28,8 +28,18 @@ let package = Package(
     products: [
         .library(name: "MiniSkydiveKit", targets: ["MiniSkydiveKit"]),
         .executable(name: "MiniSkydiveApp", targets: ["MiniSkydiveApp"]),
+        .executable(name: "MiniSkydiveHelper", targets: ["MiniSkydiveHelper"]),
     ],
     targets: [
+        .target(
+            name: "MiniSkydiveCompanion",
+            dependencies: ["MiniSkydiveKit"],
+            swiftSettings: swift5Mode,
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("Carbon"),
+            ]
+        ),
         .target(
             name: "MiniSkydiveKit",
             swiftSettings: swift5Mode,
@@ -50,7 +60,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "MiniSkydiveApp",
-            dependencies: ["MiniSkydiveKit"],
+            dependencies: ["MiniSkydiveKit", "MiniSkydiveCompanion"],
             swiftSettings: swift5Mode,
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -58,9 +68,21 @@ let package = Package(
                 .linkedFramework("Security"),
             ]
         ),
+        .executableTarget(
+            name: "MiniSkydiveHelper",
+            dependencies: ["MiniSkydiveKit", "MiniSkydiveCompanion"],
+            swiftSettings: swift5Mode,
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("ApplicationServices"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("ScreenCaptureKit"),
+            ]
+        ),
         .testTarget(
             name: "MiniSkydiveTests",
-            dependencies: ["MiniSkydiveKit"],
+            dependencies: ["MiniSkydiveKit", "MiniSkydiveHelper"],
             swiftSettings: testSwiftSettings,
             linkerSettings: testLinkerSettings
         ),

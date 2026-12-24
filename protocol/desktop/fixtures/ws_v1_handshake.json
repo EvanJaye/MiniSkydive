@@ -1,0 +1,68 @@
+{
+  "schema": "miniskydive.ws-v1.handshake.fixture",
+  "synthetic": true,
+  "note": "Synthetic v1 /v1/session handshake. No real screen, audio, credentials, or session identifiers.",
+  "transport": "WebSocket text frames (JSON); example endpoint ws://127.0.0.1:8790/v1/session",
+  "messages": [
+    {
+      "direction": "client_to_server",
+      "envelope": {
+        "type": "session.create",
+        "id": "cli_synthetic001",
+        "session": "",
+        "ts": 0.0,
+        "data": {
+          "client": "MiniSkydive.app/1.0",
+          "live": false,
+          "mode": "dry-run",
+          "modes": [
+            "drive",
+            "dry-run"
+          ],
+          "displays": [
+            {
+              "id": 1001,
+              "width": 1440,
+              "height": 900,
+              "scale": 2.0
+            }
+          ],
+          "capabilities": [
+            "fresh_frame",
+            "virtual_cursor"
+          ]
+        }
+      }
+    },
+    {
+      "direction": "server_to_client",
+      "envelope": {
+        "type": "session.created",
+        "id": "evt_synthetic00000000000001",
+        "session": "s_synthetic0001",
+        "ts": 0.125,
+        "data": {
+          "session": "s_synthetic0001",
+          "brain": "skydive-agent/0.1",
+          "wake_supported": true,
+          "editable_wake_word": true,
+          "selectable_wake_model": true,
+          "provider": "deepseek:deepseek-chat",
+          "decider": "low-think-json(medium)"
+        }
+      }
+    },
+    {
+      "direction": "server_to_client",
+      "envelope": {
+        "type": "computer.label.updated",
+        "id": "evt_synthetic00000000000002",
+        "session": "s_synthetic0001",
+        "ts": 0.126,
+        "data": {
+          "label": "Paused"
+        }
+      }
+    }
+  ]
+}

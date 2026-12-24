@@ -14,11 +14,13 @@ import asyncio
 import copy
 import json
 import math
+import os
 import re
 import struct
 import sys
 import time
 import uuid
+from pathlib import Path
 from io import BytesIO
 from typing import Any
 
@@ -46,6 +48,107 @@ from ..types import ActionCommand, ActionResult, EngineEvent, ScreenFrame
 
 MEDIA_HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive"}
+
+
+# T6: managed desktop mode / cross-host drive mutex.
+_STRICT_DESKTOP_VERBS = frozenset({
+    "move", "click", "double_click", "right_click", "drag", "scroll",
+    "type", "press", "hotkey", "wait",
+})
+
+
+def drive_lock_path() -> Path:
+    """Shared drive-lease path (override: SKYDIVE_DRIVE_LOCK / SKYDIVE_SUPPORT_DIR)."""
+    raw = os.environ.get("SKYDIVE_DRIVE_LOCK", "").strip()
+    if raw:
+        return Path(raw)
+    support = os.environ.get("SKYDIVE_SUPPORT_DIR", "").strip()
+    if support:
+        return Path(support) / "drive.lock"
+    return Path.home() / "Library" / "Application Support" / "Skydive-Agent" / "drive.lock"
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def read_drive_lock(path: Path | None = None) -> dict[str, Any] | None:
+    target = path or drive_lock_path()
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        data["pidAlive"] = _pid_alive(int(data.get("pid") or 0))
+    except (TypeError, ValueError):
+        data["pidAlive"] = False
+    return data
+
+
+class DriveLease:
+    """O_EXCL lock file preventing two hosts (preview Electron vs old Swift) from driving.
+
+    A stale lease (dead pid) is reclaimed. Same-session re-entry succeeds.
+    """
+
+    def __init__(self, session_id: str, path: Path | None = None) -> None:
+        self.session_id = session_id
+        self.path = path or drive_lock_path()
+        self.owned = False
+
+    def acquire(self) -> tuple[bool, dict[str, Any] | None]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        holder: dict[str, Any] | None = None
+        for _ in range(3):
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                holder = read_drive_lock(self.path)
+                if holder and holder.get("session") == self.session_id:
+                    self.owned = True
+                    return True, holder
+                if holder and holder.get("pidAlive"):
+                    return False, holder
+                try:
+                    self.path.unlink()
+                except OSError:
+                    return False, holder
+                continue
+            try:
+                payload = json.dumps({
+                    "pid": os.getpid(),
+                    "session": self.session_id,
+                    "at": time.time(),
+                })
+                os.write(fd, payload.encode("utf-8"))
+            finally:
+                os.close(fd)
+            self.owned = True
+            return True, None
+        return False, holder
+
+    def release(self) -> None:
+        if not self.owned:
+            return
+        try:
+            current = json.loads(self.path.read_text(encoding="utf-8"))
+            if current.get("session") == self.session_id and int(current.get("pid") or 0) == os.getpid():
+                self.path.unlink()
+        except (OSError, ValueError, TypeError):
+            pass
+        self.owned = False
 _VOICE_FILLERS = {
     "嗯", "啊", "呃", "哦", "唉", "喂", "うん", "ん", "あ",
     "uh", "um", "hm", "hmm", "ah", "oh", "okay", "ok", "yeah", "yep", "yes", "no", "can", "too", "p", "a", "i",
@@ -412,9 +515,24 @@ class _SkydiveWireExecutor:
                 return ActionResult(command=cmd, ok=True, elapsed_ms=(time.perf_counter() - t0) * 1000.0, simulated=True)
             return await self._local_executor().execute(cmd, use_frame)
 
+        target_kind = self._session._resolved_target()
+        # T6 strict wire routing: in managed desktop sessions a desktop action
+        # without a valid App frame must fail; it may NEVER fall back to a
+        # Python-local executor.
+        if (
+            self._session.strict_wire_routing
+            and self._session.mode != "dry-run"
+            and verb in _STRICT_DESKTOP_VERBS
+            and target_kind != "android"
+            and self._session.latest_app_frame is None
+        ):
+            return ActionResult(
+                command=cmd, ok=False, error="no_valid_frame",
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+
         # Android phone target (ADB) or headless/WebConsole session without an App ScreenCaptureKit stream:
         # execute touch/GUI/keyboard/wait actions directly via the resolved target executor.
-        target_kind = self._session._resolved_target()
         if (target_kind == "android" or self._session.latest_app_frame is None) and (
             verb == "done"
             or (
@@ -505,8 +623,15 @@ class _SkydiveWireExecutor:
         )
         local_fb_ms: float | None = None
 
-        if not ok and err in ("no_frame_mapping", "accessibility_not_granted") and self._session.mode != "dry-run":
-            # App ScreenCaptureKit / Accessibility TCC not granted on ad-hoc bundle -> fall back seamlessly to local executor.
+        if (
+            not ok
+            and err in ("no_frame_mapping", "accessibility_not_granted")
+            and self._session.mode != "dry-run"
+            and not self._session.strict_wire_routing
+        ):
+            # Legacy client only: App ScreenCaptureKit / Accessibility TCC not granted
+            # on an ad-hoc bundle -> fall back to the local executor. Strict managed
+            # wire routing (T6) never takes this branch.
             print(f"[EXEC] App returned {err} for `{cmd.raw}`; falling back to local executor", flush=True)
             t_fb0 = time.perf_counter()
             local_res = await self._local_executor().execute(cmd, frame)
@@ -551,8 +676,11 @@ class _SkydiveWireExecutor:
 class SkydiveAppSession:
     """One connected `Skydive-Agent.app` WebSocket session backed by `SkyDiveRuntime`."""
 
-    def __init__(self, ws: WebSocket, base_runtime: SkyDiveRuntime) -> None:
+    def __init__(self, ws: WebSocket, base_runtime: SkyDiveRuntime, *, managed: bool = False) -> None:
         self.ws = ws
+        self.managed = managed
+        self.strict_wire_routing = False
+        self._drive_lease: DriveLease | None = None
         self.base_runtime = base_runtime
         self.session_id = "s_" + uuid.uuid4().hex[:16]
         self._t0 = time.monotonic()
@@ -1302,6 +1430,20 @@ class SkydiveAppSession:
             self.runtime.cfg.agent.dry_run = self.mode == "dry-run"
             if self.mode == "dry-run":
                 self.runtime.cfg.agent.allow_slow_bash = False
+            if self.mode == "drive" and (self.managed or bool(os.environ.get("SKYDIVE_DRIVE_LOCK", "").strip())):
+                lease = DriveLease(self.session_id)
+                lease_ok, lease_holder = lease.acquire()
+                if lease_ok:
+                    self._drive_lease = lease
+                else:
+                    self.mode = "dry-run"
+                    self.runtime.cfg.agent.dry_run = True
+                    await self.emit(
+                        "error",
+                        code="device_busy",
+                        message="another host holds the drive lease",
+                        holder=lease_holder,
+                    )
             if displays and isinstance(displays[0], dict) and isinstance(displays[0].get("id"), int):
                 self.display_id = displays[0]["id"]
             target = d.get("target_app")
@@ -1309,6 +1451,7 @@ class SkydiveAppSession:
             caps = d.get("capabilities")
             if isinstance(caps, list):
                 self.client_capabilities = {str(c) for c in caps if isinstance(c, str)}
+            self.strict_wire_routing = bool(self.managed or "strict_wire_routing" in self.client_capabilities)
             if isinstance(d.get("live"), bool):
                 self.live_on = d["live"]
                 if not self.live_on:
@@ -1323,6 +1466,8 @@ class SkydiveAppSession:
                 selectable_wake_model=True,
                 provider=f"{self.runtime.cfg.llm.dialect}:{self.runtime.cfg.llm.model}",
                 decider=f"low-think-json({self.runtime.cfg.llm.reflect_reasoning_effort})",
+                mode=self.mode,
+                strict_wire_routing=self.strict_wire_routing,
             )
             await self.emit("computer.label.updated", label=self.status_label)
             return
@@ -1748,3 +1893,6 @@ class SkydiveAppSession:
                 if not fut.done():
                     fut.set_result(None)
             self._pending.clear()
+            if self._drive_lease is not None:
+                self._drive_lease.release()
+                self._drive_lease = None

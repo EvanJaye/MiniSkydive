@@ -1,0 +1,22 @@
+{
+  "schema": "miniskydive.ws-v1.media-packet.fixture",
+  "synthetic": true,
+  "file": "ws_v1_media_packet.bin",
+  "note": "Synthetic 16x16 JPEG; not a real screenshot.",
+  "header": {
+    "struct": ">BdI",
+    "bytes": 13,
+    "channel": 1,
+    "channelName": "jpegFrame",
+    "timestamp": 1.25,
+    "sequence": 1
+  },
+  "payload": {
+    "bytes": 633,
+    "sha256": "9d0aeb72570ca64f8b9aba72c8614275a139ceaecf994240e5053087c815638e",
+    "mediaType": "image/jpeg",
+    "width": 16,
+    "height": 16
+  },
+  "totalBytes": 646
+}

@@ -1,0 +1,8 @@
+node_modules/
+out/
+dist-spike/
+dist-mac/
+dist-ui/
+packaging/backend-cache/
+*.log
+

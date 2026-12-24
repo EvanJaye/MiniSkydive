@@ -7,6 +7,10 @@ struct DisplayTracker {
         let bounds: CGRect
     }
 
+    /// PIDs whose windows are ignored when following the frontmost window.
+    /// Defaults to this process so existing call sites keep the old behavior.
+    var excludedProcessIDs: Set<pid_t> = [ProcessInfo.processInfo.processIdentifier]
+
     private var task: String?
     private var target: CGWindowID?
     private var lastDisplay: CGDirectDisplayID?
@@ -14,8 +18,15 @@ struct DisplayTracker {
 
     mutating func updateTask(_ id: String, active: Bool) {
         guard active ? task != id : task == id else { return }
-        self = DisplayTracker()
+        reset()
         if active { task = id }
+    }
+
+    /// Clears task/target/follow state while keeping the configured PID exclusions.
+    mutating func reset() {
+        let excluded = excludedProcessIDs
+        self = DisplayTracker()
+        excludedProcessIDs = excluded
     }
 
     mutating func didAct(now: TimeInterval) {
@@ -25,8 +36,9 @@ struct DisplayTracker {
 
     mutating func select(windows: [Window], frontPID: pid_t?, displays: [CGDirectDisplayID: CGRect],
                          fallback: CGDirectDisplayID, now: TimeInterval) -> CGDirectDisplayID {
-        let front = windows.first { $0.pid == frontPID }
-        let tracked = windows.first { $0.id == target }
+        let candidates = windows.filter { !excludedProcessIDs.contains($0.pid) }
+        let front = candidates.first { $0.pid == frontPID }
+        let tracked = candidates.first { $0.id == target }
         let window = now < followUntil ? front ?? tracked : tracked ?? front
         if let window {
             let areas = displays.mapValues { rect in
@@ -64,7 +76,7 @@ struct DisplayTracker {
         let windows = rows.compactMap { row -> Window? in
             guard row[kCGWindowLayer as String] as? Int == 0,
                   let pid = row[kCGWindowOwnerPID as String] as? pid_t,
-                  pid != ProcessInfo.processInfo.processIdentifier,
+                  !excludedProcessIDs.contains(pid),
                   let id = row[kCGWindowNumber as String] as? CGWindowID,
                   let raw = row[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: raw),

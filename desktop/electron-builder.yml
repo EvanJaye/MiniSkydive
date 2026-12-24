@@ -1,0 +1,31 @@
+# T9 declarative preview packaging config (macOS DMG).
+# The current build path is packaging/package-mac.sh (uses raw Electron.app +
+# inside-out codesign). This file documents the equivalent electron-builder
+# settings for when devDependencies include electron-builder.
+appId: ai.miniskydive.desktop.preview
+productName: MiniSkydive Preview
+artifactName: MiniSkydive-Preview-${version}-${arch}.${ext}
+directories:
+  output: dist-mac
+  buildResources: packaging
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: ../app/.build/release/MiniSkydiveHelper
+    to: Helpers/MiniSkydiveHelper
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [arm64]
+  hardenedRuntime: true
+  entitlements: packaging/entitlements.plist
+  entitlementsInherit: packaging/entitlements.plist
+  extendInfo:
+    LSUIElement: true
+    NSMicrophoneUsageDescription: MiniSkydive Preview needs the microphone for voice control.
+    NSAppleEventsUsageDescription: MiniSkydive Preview uses Apple Events to coordinate local apps.
+    NSScreenCaptureUsageDescription: MiniSkydive Preview captures the screen for visual assistance.
+dmg:
+  title: MiniSkydive Preview

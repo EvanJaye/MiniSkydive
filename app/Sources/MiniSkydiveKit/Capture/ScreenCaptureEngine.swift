@@ -152,10 +152,26 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
     public var onFrame: ((Data, CapturedFrameMeta) -> Void)?
     public var onError: ((String) -> Void)?
 
+    /// PIDs excluded from screen capture content and display tracking.
+    /// Defaults to this process, preserving the old behavior. The Helper adds Electron window PIDs.
+    public var excludedProcessIDs: Set<pid_t> = [ProcessInfo.processInfo.processIdentifier] {
+        didSet {
+            let ids = excludedProcessIDs
+            Task { @MainActor [weak self] in
+                self?.tracker.excludedProcessIDs =
+                    ids.union([ProcessInfo.processInfo.processIdentifier])
+            }
+        }
+    }
+
     public private(set) var latestFrameSize: CGSize = .zero
     public private(set) var activeDisplayId: CGDirectDisplayID = CGMainDisplayID()
     public private(set) var isCapturing: Bool = false
     public private(set) var permissionDenied: Bool = false
+    /// When false, the 500 ms monitor task does not follow the frontmost
+    /// window's display (used by the Spike capture probe to stay on the
+    /// display it was explicitly asked to capture).
+    public var followsFrontWindowDisplay: Bool = true
 
     private let sampleQueue = DispatchQueue(label: "ai.miniskydive.capture", qos: .userInitiated)
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
@@ -227,11 +243,42 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
 
     @MainActor
     public func start(includeOwnWindows: Bool = false) async {
+        tracker.excludedProcessIDs =
+            excludedProcessIDs.union([ProcessInfo.processInfo.processIdentifier])
         await start(display: tracker.currentDisplay(), includeOwnWindows: includeOwnWindows)
     }
 
+    /// Effective PID exclusions for `SCContentFilter`.
+    /// `includeOwnWindows` keeps the old semantics: capture everything (no PID
+    /// exclusions). Display tracking still excludes the configured PIDs.
+    static func effectiveExcludedProcessIDs(
+        configured: Set<pid_t>,
+        includeOwnWindows: Bool,
+        ownPID: pid_t = ProcessInfo.processInfo.processIdentifier
+    ) -> Set<pid_t> {
+        if includeOwnWindows { return [] }
+        var ids = configured
+        ids.insert(ownPID)
+        return ids
+    }
+
+    /// Applies a new PID exclusion list to both capture and display tracking.
     @MainActor
-    private func start(display preferredId: CGDirectDisplayID, includeOwnWindows: Bool) async {
+    public func setExcludedProcessIDs(_ ids: Set<pid_t>) {
+        excludedProcessIDs = ids
+        tracker.excludedProcessIDs =
+            ids.union([ProcessInfo.processInfo.processIdentifier])
+    }
+
+    /// Spike B probe: the display the tracker would follow right now, using the
+    /// currently configured PID exclusions (no capture is started).
+    @MainActor
+    public func probeTrackedDisplay() -> CGDirectDisplayID {
+        tracker.currentDisplay()
+    }
+
+    @MainActor
+    public func start(display preferredId: CGDirectDisplayID, includeOwnWindows: Bool) async {
         let token = generation + 1
         switching = true
         defer { if token == generation { switching = false } }
@@ -254,9 +301,13 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
             latestFrameSize = .zero
 
             let myPid = ProcessInfo.processInfo.processIdentifier
-            let excludedApps: [SCRunningApplication] = includeOwnWindows
-                ? []
-                : content.applications.filter { $0.processID == myPid }
+            let captureExcludedPIDs = Self.effectiveExcludedProcessIDs(
+                configured: excludedProcessIDs,
+                includeOwnWindows: includeOwnWindows,
+                ownPID: myPid
+            )
+            let excludedApps: [SCRunningApplication] =
+                content.applications.filter { captureExcludedPIDs.contains($0.processID) }
 
             let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
             let cfg = SCStreamConfiguration()
@@ -294,6 +345,7 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
                     guard let self, self.isCapturing else { return }
+                    if !self.followsFrontWindowDisplay { continue }
                     let next = self.tracker.currentDisplay()
                     if next != self.activeDisplayId {
                         Task {
@@ -317,7 +369,7 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
 
     @MainActor
     public func stop() async {
-        tracker = DisplayTracker()
+        tracker.reset()
         switching = false
         await stopStream()
     }

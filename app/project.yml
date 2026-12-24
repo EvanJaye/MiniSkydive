@@ -11,6 +11,15 @@ targets:
       base:
         SWIFT_VERSION: "5.0"
         DEFINES_MODULE: YES
+  MiniSkydiveCompanion:
+    type: library.static
+    platform: macOS
+    sources: [Sources/MiniSkydiveCompanion]
+    dependencies:
+      - target: MiniSkydiveKit
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
   MiniSkydive Dev:
     type: application
     platform: macOS
@@ -20,6 +29,7 @@ targets:
       - Resources/BrandMark.png
     dependencies:
       - target: MiniSkydiveKit
+      - target: MiniSkydiveCompanion
     configFiles:
       Debug: Signing.xcconfig
       Release: Signing.xcconfig
@@ -38,3 +48,15 @@ targets:
         MARKETING_VERSION: "0.2.0"
     scheme:
       gatherCoverageData: false
+  MiniSkydiveHelper:
+    type: tool
+    platform: macOS
+    sources: [Sources/MiniSkydiveHelper]
+    dependencies:
+      - target: MiniSkydiveKit
+      - target: MiniSkydiveCompanion
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.miniskydive.desktop.spike.helper
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_IDENTITY: "-"

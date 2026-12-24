@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import MiniSkydiveKit
 
@@ -38,5 +39,35 @@ struct DisplayTrackerTests {
         #expect(select(nil) == 2)
         displays[2] = nil
         #expect(select(nil) == 1)
+    }
+
+    @Test func excludedExternalFrontWindowDoesNotStealDisplay() {
+        var tracker = DisplayTracker()
+        let externalPID: pid_t = 99
+        tracker.excludedProcessIDs.insert(externalPID)
+        tracker.updateTask("a", active: true)
+        let windows = [
+            DisplayTracker.Window(id: 10, pid: 30, bounds: main),
+            DisplayTracker.Window(id: 20, pid: externalPID, bounds: above),
+        ]
+        let displays: [CGDirectDisplayID: CGRect] = [1: main, 2: above]
+
+        #expect(tracker.select(windows: windows, frontPID: 30, displays: displays, fallback: 1, now: 1) == 1)
+        tracker.didAct(now: 2)
+        // The excluded external window becomes frontmost on display B: do not switch displays.
+        #expect(tracker.select(windows: windows, frontPID: externalPID, displays: displays, fallback: 1, now: 3) == 1)
+        // With the target window gone, the only remaining window is excluded: stay on the last display.
+        #expect(tracker.select(windows: [windows[1]], frontPID: externalPID, displays: displays, fallback: 1, now: 4) == 1)
+        // If the last display disappears, fall back to the supplied fallback, never to the excluded window.
+        #expect(tracker.select(windows: [windows[1]], frontPID: externalPID, displays: [2: above], fallback: 1, now: 5) == 1)
+    }
+
+    @Test func excludedProcessIDsDefaultToSelfAndSurviveTaskReset() {
+        var tracker = DisplayTracker()
+        #expect(tracker.excludedProcessIDs.contains(ProcessInfo.processInfo.processIdentifier))
+        tracker.excludedProcessIDs.insert(99)
+        tracker.updateTask("a", active: true)
+        #expect(tracker.excludedProcessIDs.contains(99))
+        #expect(tracker.excludedProcessIDs.contains(ProcessInfo.processInfo.processIdentifier))
     }
 }

@@ -1,0 +1,177 @@
+{
+  "fixture": "control_v1_invalid.jsonl",
+  "lineNumberBase": 1,
+  "note": "Every line violates exactly one documented rule; see control-v1.md appendix.",
+  "cases": [
+    {
+      "line": 1,
+      "reason": "v 必须为整数 1",
+      "expectedCode": "unsupported_version"
+    },
+    {
+      "line": 2,
+      "reason": "kind 只能是 request/response/event",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 3,
+      "reason": "request 缺少非空 id",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 4,
+      "reason": "request 缺少 name",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 5,
+      "reason": "data 必须是对象",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 6,
+      "reason": "response 缺少布尔 ok",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 7,
+      "reason": "ok=false 时必须带 error",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 8,
+      "reason": "error.code 必须在固定错误码枚举内",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 9,
+      "reason": "error.retryable 必须为布尔",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 10,
+      "reason": "error.message 必须为非空字符串",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 11,
+      "reason": "event.seq 必须为正整数",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 12,
+      "reason": "event.seq 必须为正整数（不是小数）",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 13,
+      "reason": "event.seq 必须为数字",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 14,
+      "reason": "event 缺少 seq",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 15,
+      "reason": "event 缺少 name",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 16,
+      "reason": "event 缺少 data",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 17,
+      "reason": "event.data 必须是对象",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 18,
+      "reason": "request.id 不能为空字符串",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 19,
+      "reason": "text.submit 缺少 data.text",
+      "expectedCode": "invalid_params"
+    },
+    {
+      "line": 20,
+      "reason": "text.submit 缺少 data.text",
+      "expectedCode": "invalid_params"
+    },
+    {
+      "line": 21,
+      "reason": "session.open.companionHost 必须为 swift|electron|none",
+      "expectedCode": "invalid_params"
+    },
+    {
+      "line": 22,
+      "reason": "permissions.request.kind 必须为 screen|mic|accessibility",
+      "expectedCode": "invalid_params"
+    },
+    {
+      "line": 23,
+      "reason": "shortcuts.set.bindings 必须是 Record<string, string>",
+      "expectedCode": "invalid_params"
+    },
+    {
+      "line": 24,
+      "reason": "ready.helperPid 必须是 number",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 25,
+      "reason": "v 必须是数字 1（不是字符串）",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 26,
+      "reason": "response.ok 必须是布尔值",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 27,
+      "reason": "信封必须是 JSON 对象",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 28,
+      "reason": "不是合法 JSON",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 29,
+      "reason": "event.session 必须为字符串",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 30,
+      "reason": "request.name 不在锁定消息清单内",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 31,
+      "reason": "event.name 不在锁定消息清单内",
+      "expectedCode": "protocol_error"
+    },
+    {
+      "line": 32,
+      "reason": "preferences.updated 缺少锁定的偏好字段",
+      "expectedCode": "invalid_params"
+    },
+    {
+      "line": 33,
+      "reason": "excludedPids.set.pids 必须是 number[]",
+      "expectedCode": "invalid_params"
+    },
+    {
+      "line": 34,
+      "reason": "单行超过 256 KiB（262245 字节）",
+      "expectedCode": "protocol_error"
+    }
+  ]
+}

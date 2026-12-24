@@ -1,0 +1,27 @@
+{
+  "name": "miniskydive-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MiniSkydive desktop workbench — Spike A (Electron + nested MiniSkydiveHelper)",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs tests/*.test.ts",
+    "test:spike-b-unit": "node --test tests/spike-b-unit.test.ts tests/bench-stats.test.mjs",
+    "postinstall": "node node_modules/electron/install.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "5.1.1",
+    "electron": "44.10.2",
+    "electron-vite": "5.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}
