@@ -119,8 +119,10 @@ public final class GlobalHotkeyMonitor: ObservableObject {
         stop()
     }
 
-    public func start() {
-        registerCarbonHotkeys()
+    public func start(registerHotkeys: Bool = true) {
+        if registerHotkeys {
+            registerCarbonHotkeys()
+        }
         installEscapeMonitors()
     }
 
@@ -157,7 +159,10 @@ public final class GlobalHotkeyMonitor: ObservableObject {
                     nil,
                     &hotKeyID
                 )
-                guard err == noErr else { return noErr }
+                guard err == noErr else { return OSStatus(eventNotHandledErr) }
+                guard hotKeyID.signature == GlobalHotkeyMonitor.signature else {
+                    return OSStatus(eventNotHandledErr)
+                }
                 DispatchQueue.main.async {
                     guard monitor.recording == nil else { return }
                     switch HotkeyAction(rawValue: hotKeyID.id) {

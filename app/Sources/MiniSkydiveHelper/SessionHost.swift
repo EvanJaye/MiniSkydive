@@ -207,6 +207,7 @@ final class SessionHost: NSObject {
     var hasOpenSession: Bool { connection == .connected && !stopped }
     private var pendingOpen: CheckedContinuation<String, Error>?
     private var openTimeoutTask: Task<Void, Never>?
+    private static let shortcutSignature: OSType = 0x4D53_4B53 // 'MSKS'
     private var shortcutRefs: [EventHotKeyRef] = []
     private var shortcutIDs: [UInt32: String] = [:]
     private var shortcutHandler: EventHandlerRef?
@@ -236,7 +237,9 @@ final class SessionHost: NSObject {
                 self?.stop(reason: isDouble ? "escape_double" : "escape")
             }
         }
-        monitor.start()
+        // Main owns configurable global shortcuts (via Electron globalShortcut)
+        // so Helper only monitors physical Esc / Esc×2 here.
+        monitor.start(registerHotkeys: false)
         hotkeys = monitor
     }
 
@@ -404,9 +407,10 @@ final class SessionHost: NSObject {
         shortcutIDs.removeAll()
         var accepted: [String] = []
         var regFailed = Set<String>()
-        for (action, sc) in parsed where !conflicts.contains(action) {
+        for action in parsed.keys.sorted() where !conflicts.contains(action) {
+            guard let sc = parsed[action] else { continue }
             var ref: EventHotKeyRef?
-            let hotkeyID = EventHotKeyID(signature: OSType(0x4D53_4B59), id: nextShortcutID)
+            let hotkeyID = EventHotKeyID(signature: Self.shortcutSignature, id: nextShortcutID)
             let status = RegisterEventHotKey(sc.keyCode, sc.modifiers, hotkeyID,
                                              GetApplicationEventTarget(), 0, &ref)
             if status == noErr, let ref {
@@ -428,6 +432,7 @@ final class SessionHost: NSObject {
         for ref in shortcutRefs { UnregisterEventHotKey(ref) }
         shortcutRefs.removeAll()
         shortcutIDs.removeAll()
+        nextShortcutID = 1
     }
 
     private func installShortcutEventHandler() {
@@ -442,9 +447,12 @@ final class SessionHost: NSObject {
                                  eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ -> OSStatus in
             var hotkey = EventHotKeyID()
-            GetEventParameter(event, EventParamName(kEventParamDirectObject),
-                              EventParamType(typeEventHotKeyID), nil,
-                              MemoryLayout<EventHotKeyID>.size, nil, &hotkey)
+            let err = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                        EventParamType(typeEventHotKeyID), nil,
+                                        MemoryLayout<EventHotKeyID>.size, nil, &hotkey)
+            guard err == noErr, hotkey.signature == SessionHost.shortcutSignature else {
+                return OSStatus(eventNotHandledErr)
+            }
             NotificationCenter.default.post(
                 name: Notification.Name("miniskydive.helper.hotkey"),
                 object: nil,

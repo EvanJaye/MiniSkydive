@@ -125,3 +125,34 @@ test('legacy UserDefaults map imports only safe known preference fields', () => 
   })
   assert.deepEqual(mapLegacyPreferences({}), {})
 })
+
+import { parseCanonicalShortcut, resolveShortcutBindings } from '../src/main/shortcuts.ts'
+
+test('canonical shortcut conversion maps modifiers and detects duplicates', () => {
+  assert.deepEqual(parseCanonicalShortcut('Command+1'), {
+    accelerator: 'Command+1',
+    identity: 'command+1',
+  })
+  assert.deepEqual(parseCanonicalShortcut('Control+Option+Space'), {
+    accelerator: 'Control+Alt+Space',
+    identity: 'control+alt+space',
+  })
+  assert.deepEqual(parseCanonicalShortcut('Option+Command+M'), {
+    accelerator: 'Alt+Command+M',
+    identity: 'alt+command+m',
+  })
+  assert.equal(parseCanonicalShortcut('Shift+M'), null)
+  assert.equal(parseCanonicalShortcut('M'), null)
+  assert.equal(parseCanonicalShortcut('Command+NotAKey'), null)
+
+  const dup = resolveShortcutBindings({
+    toggleBar: 'Option+Command+1',
+    toggleLive: 'Command+Alt+1',
+    toggleDraw: 'Control+Option+D',
+  })
+  assert.equal(dup.invalid, null)
+  assert.deepEqual([...dup.duplicates].sort(), ['toggleBar', 'toggleLive'])
+
+  const invalid = resolveShortcutBindings({ toggleBar: 'M' })
+  assert.equal(invalid.invalid, 'invalid shortcut for toggleBar')
+})

@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
@@ -22,6 +23,11 @@ import { PreferencesStore } from './preferences'
 import { ProviderStore, isHTTPDialect } from './providers'
 import { mapLegacyPreferences, readLegacyDefaultsDomain } from './legacyDefaults'
 import { BackendSupervisor, resolveBackendPlan, type BackendPlan } from './backend'
+import {
+  ALLOWED_SHORTCUT_ACTIONS,
+  DEFAULT_SHORTCUTS,
+  resolveShortcutBindings,
+} from './shortcuts'
 import {
   requireTrustedSender,
   validateSettingsPatch,
@@ -557,7 +563,6 @@ async function fetchRuntimeConfigView(): Promise<RuntimeConfigView | null> {
 }
 
 const SHORTCUTS_FILE = join(previewPaths.supportDir, 'shortcuts.json')
-const ALLOWED_SHORTCUT_ACTIONS = new Set(['toggleBar', 'toggleLive', 'toggleVoice', 'toggleDraw', 'emergencyStop'])
 
 function loadShortcuts(): Record<string, string> {
   try {
@@ -584,22 +589,66 @@ function saveShortcuts(bindings: Record<string, string>): void {
   chmodSync(SHORTCUTS_FILE, 0o600)
 }
 
-let shortcutBindings: Record<string, string> = loadShortcuts()
+let shortcutBindings: Record<string, string> = { ...DEFAULT_SHORTCUTS, ...loadShortcuts() }
 let shortcutConflicts: string[] = []
 let lastTraySignature = ''
 
-function pushShortcutsToHelper(): void {
-  if (!helper.running || Object.keys(shortcutBindings).length === 0) return
-  void helper
-    .request('shortcuts.set', { bindings: shortcutBindings }, 5000)
-    .then((data) => {
-      shortcutConflicts = Array.isArray(data.conflicts)
-        ? data.conflicts.filter((item): item is string => typeof item === 'string')
-        : []
-    })
-    .catch((error) => {
-      process.stderr.write(`[desktop] shortcuts.set failed: ${errorMessage(error)}\n`)
-    })
+function applyGlobalShortcuts(bindings: Record<string, string>): {
+  conflicts: string[]
+  invalid: string | null
+} {
+  const { parsed, duplicates, invalid } = resolveShortcutBindings(bindings)
+  if (invalid) return { conflicts: [], invalid }
+
+  globalShortcut.unregisterAll()
+  const conflicts = new Set(duplicates)
+  for (const { action, accelerator } of parsed) {
+    if (duplicates.has(action)) continue
+    try {
+      const ok = globalShortcut.register(accelerator, () => {
+        void handleGlobalShortcut(action)
+      })
+      if (!ok) {
+        conflicts.add(action)
+        process.stderr.write(`[desktop] globalShortcut.register failed for ${action} (${accelerator})\n`)
+      }
+    } catch (error) {
+      conflicts.add(action)
+      process.stderr.write(
+        `[desktop] globalShortcut.register threw for ${action} (${accelerator}): ${errorMessage(error)}\n`,
+      )
+    }
+  }
+  return { conflicts: [...conflicts].sort(), invalid: null }
+}
+
+async function handleGlobalShortcut(action: string): Promise<void> {
+  try {
+    switch (action) {
+      case 'toggleBar':
+        toggleCompanionWindow()
+        break
+      case 'toggleLive':
+      case 'toggleVoice':
+        await setLiveState(!desktopState.live, uiExtras.wakeMode)
+        break
+      case 'toggleDraw': {
+        const next = !state.spikeB.drawMode
+        await setDrawMode(next)
+        updateDesktopState({ drawMode: next })
+        break
+      }
+      case 'emergencyStop':
+        await stopDesktopSession()
+        break
+      default:
+        break
+    }
+  } catch (error) {
+    const message = errorMessage(error)
+    process.stderr.write(`[desktop] shortcut ${action} failed: ${message}\n`)
+    updateDesktopState({ lastError: message })
+  }
 }
 
 async function fetchDeviceView(): Promise<DeviceView | null> {
@@ -700,6 +749,14 @@ function showCompanionWindow(): void {
     return
   }
   createCompanionWindow()
+}
+
+function toggleCompanionWindow(): void {
+  if (companionWindow && !companionWindow.isDestroyed() && companionWindow.isVisible()) {
+    companionWindow.hide()
+    return
+  }
+  showCompanionWindow()
 }
 
 function updateTray(): void {
@@ -1355,6 +1412,19 @@ function assertTrustedSender(event: IpcMainInvokeEvent): void {
   if (!isTrustedSender(event)) throw new Error('Untrusted IPC sender')
 }
 
+async function setLiveState(on: boolean, wake: boolean): Promise<void> {
+  if (on) {
+    await requireSession()
+    await refreshPermissions()
+    if (state.permissions.mic !== 'granted') {
+      if (state.permissions.mic === 'not_determined') await requestPermission('mic')
+      throw new Error('请授予麦克风权限后再开启语音')
+    }
+  }
+  await helper.request('live.set', { on, wakeMode: wake }, 5000)
+  updateDesktopState({ live: on, wakeMode: wake, lastError: null, micLevel: 0, isSpeaking: false })
+}
+
 function registerDesktopIpc(): void {
   const desktopRoles = ['workbench', 'settings', 'history', 'companion'] as const
   ipcMain.handle('desktop:get-state', (event) => {
@@ -1387,16 +1457,7 @@ function registerDesktopIpc(): void {
     )
     if (typeof on !== 'boolean') throw new Error('invalid_params')
     const wake = typeof wakeMode === 'boolean' ? wakeMode : uiExtras.wakeMode
-    if (on) {
-      await requireSession()
-      await refreshPermissions()
-      if (state.permissions.mic !== 'granted') {
-        if (state.permissions.mic === 'not_determined') await requestPermission('mic')
-        throw new Error('请授予麦克风权限后再开启语音')
-      }
-    }
-    await helper.request('live.set', { on, wakeMode: wake }, 5000)
-    updateDesktopState({ live: on, wakeMode: wake, lastError: null, micLevel: 0, isSpeaking: false })
+    await setLiveState(on, wake)
   })
   ipcMain.handle('desktop:reconnect', async (event) => {
     requireTrustedSender(event.senderFrame?.url, RENDERER_ROOT, senderRole(event), desktopRoles)
@@ -1827,12 +1888,11 @@ function registerSettingsIpc(): void {
       if (typeof value !== 'string') throw new Error('invalid_params')
       if (value.trim().length > 0) clean[action] = value.trim()
     }
-    const data = await helper.request('shortcuts.set', { bindings: clean }, 5000)
+    const outcome = applyGlobalShortcuts(clean)
+    if (outcome.invalid) throw new Error(outcome.invalid)
     shortcutBindings = clean
     saveShortcuts(clean)
-    shortcutConflicts = Array.isArray(data.conflicts)
-      ? data.conflicts.filter((item): item is string => typeof item === 'string')
-      : []
+    shortcutConflicts = outcome.conflicts
     return await settingsSnapshot()
   })
   ipcMain.handle('settings:close', (event) => {
@@ -1987,7 +2047,6 @@ helper.on('event', (event: HelperEventMessage) => {
     })
     void refreshPermissions()
     pushPreferencesToHelper()
-    pushShortcutsToHelper()
     if (spikeArgs.companion === 'swift') {
       void helper
         .request('spike.companion.show', { levelTop: state.spikeB.levelTop }, 3000)
@@ -2174,6 +2233,7 @@ if (!gotSingleInstanceLock) {
     })
     registerIpc()
     createTray()
+    shortcutConflicts = applyGlobalShortcuts(shortcutBindings).conflicts
     if (spikeUI) createWorkbenchWindow()
     if (spikeArgs.companion === 'electron') createCompanionWindow()
     startHelper()
@@ -2193,6 +2253,10 @@ app.on('activate', () => {
 app.on('window-all-closed', () => {
   // Spike B/C: closing the workbench destroys its renderer but Main keeps
   // running while a companion is shown (D-group measurement).
+})
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
 })
 
 app.on('before-quit', (event) => {
