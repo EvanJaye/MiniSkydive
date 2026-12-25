@@ -13,17 +13,17 @@ function isMacOS(): boolean {
 
 export function App(): React.JSX.Element {
   const route = window.location.hash.replace(/^#\/?/, '')
-  const useMacGlass = isMacOS() && route !== 'companion' && route !== 'ink' && route !== 'spike'
+  const useMacInset = isMacOS() && route !== 'companion' && route !== 'ink' && route !== 'spike'
 
   useEffect(() => {
-    if (!useMacGlass) return
-    document.documentElement.classList.add('is-mac-glass')
-    document.body.classList.add('is-mac-glass')
+    if (!useMacInset) return
+    document.documentElement.classList.add('is-mac-inset')
+    document.body.classList.add('is-mac-inset')
     return () => {
-      document.documentElement.classList.remove('is-mac-glass')
-      document.body.classList.remove('is-mac-glass')
+      document.documentElement.classList.remove('is-mac-inset')
+      document.body.classList.remove('is-mac-inset')
     }
-  }, [useMacGlass])
+  }, [useMacInset])
 
   if (route === 'companion') return <Companion />
   if (route === 'ink') return <InkOverlay />

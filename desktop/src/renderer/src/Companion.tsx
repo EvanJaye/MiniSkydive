@@ -75,7 +75,7 @@ function getPhaseInfo(state: DesktopState): PhaseInfo {
     : { label: 'PAUSED', tone: 'amber', busy: false }
 }
 
-/** 1:1 Electron replica of the macOS 560pt frosted FloatingCompanionView capsule. */
+/** Solid matte 560pt Electron floating companion capsule bar. */
 export function Companion(): React.JSX.Element {
   const [state, setState] = useState<DesktopState | null>(null)
   const [pending, setPending] = useState(false)
@@ -643,7 +643,7 @@ export function Companion(): React.JSX.Element {
         </div>
       )}
 
-      {/* Main 52pt Frosted Capsule Bar */}
+      {/* Main 54pt Solid Matte Capsule Bar */}
       <div className={`ms-bar ${state?.isSpeaking || inputFocused ? 'is-active' : ''}`}>
         {/* Left: Live Voice & Vision pill */}
         <button

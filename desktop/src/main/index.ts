@@ -4,6 +4,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   screen,
   shell,
   Tray,
@@ -734,16 +735,30 @@ function createTray(): void {
   updateTray()
 }
 
-function macGlassWindowOptions(): Partial<Electron.BrowserWindowConstructorOptions> {
-  if (process.platform !== 'darwin') return {}
+function solidWindowBackgroundColor(): string {
+  return nativeTheme.shouldUseDarkColors ? '#121418' : '#f5f6f8'
+}
+
+function solidWindowOptions(): Partial<Electron.BrowserWindowConstructorOptions> {
+  const base: Partial<Electron.BrowserWindowConstructorOptions> = {
+    backgroundColor: solidWindowBackgroundColor(),
+  }
+  if (process.platform !== 'darwin') return base
   return {
+    ...base,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 18 },
-    vibrancy: 'under-window',
-    visualEffectState: 'active',
-    backgroundColor: '#00000000',
   }
 }
+
+nativeTheme.on('updated', () => {
+  const bg = solidWindowBackgroundColor()
+  for (const win of [settingsWindow, historyWindow, workbenchWindow]) {
+    if (!win || win.isDestroyed()) continue
+    if (win === workbenchWindow && spikeUI) continue
+    win.setBackgroundColor(bg)
+  }
+})
 
 function openSettingsWindow(): void {
   if (settingsWindow && !settingsWindow.isDestroyed()) {
@@ -758,7 +773,7 @@ function openSettingsWindow(): void {
     minWidth: 680,
     minHeight: 480,
     title: 'MiniSkydive Settings',
-    ...macGlassWindowOptions(),
+    ...solidWindowOptions(),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
@@ -785,7 +800,7 @@ function openHistoryWindow(): void {
     minWidth: 560,
     minHeight: 440,
     title: 'MiniSkydive History',
-    ...macGlassWindowOptions(),
+    ...solidWindowOptions(),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
@@ -1938,7 +1953,7 @@ function createWorkbenchWindow(): void {
     minWidth: spikeUI ? 840 : 580,
     minHeight: spikeUI ? 640 : 480,
     title: 'MiniSkydive',
-    ...(spikeUI ? {} : macGlassWindowOptions()),
+    ...(spikeUI ? {} : solidWindowOptions()),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
