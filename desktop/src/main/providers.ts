@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import type {
   AsrProviderEngine,
   AsrProviderProfile,
+  ModelMode,
   ModelProviderProfile,
   ProviderDialect,
   ReasoningEffort,
@@ -25,8 +26,14 @@ export const PROVIDER_DIALECTS: readonly ProviderDialect[] = [
 
 export const REASONING_EFFORTS: readonly ReasoningEffort[] = ['off', 'low', 'high', 'xhigh']
 
+export const MODEL_MODES: readonly ModelMode[] = ['http', 'live']
+
 export function isHTTPDialect(dialect: string): boolean {
   return ['openai', 'dashscope', 'qwen4', 'deepseek'].includes(dialect.toLowerCase())
+}
+
+export function modeForDialect(dialect: string): ModelMode {
+  return isHTTPDialect(dialect) ? 'http' : 'live'
 }
 
 export function normalizeDialect(raw: string | undefined): ProviderDialect {
@@ -69,6 +76,9 @@ export function deriveProviderName(baseUrl: string, dialect: ProviderDialect): s
 
 export interface ProvidersFile {
   version: 1
+  modelMode?: ModelMode
+  activeHttpProviderId?: string | null
+  activeLiveProviderId?: string | null
   activeProviderId: string | null
   providers: ModelProviderProfile[]
   activeAsrProviderId?: string | null
@@ -182,6 +192,9 @@ export class ProviderStore {
   readonly filePath: string
   private state: ProvidersFile = {
     version: 1,
+    modelMode: 'http',
+    activeHttpProviderId: null,
+    activeLiveProviderId: null,
     activeProviderId: null,
     providers: [],
     activeAsrProviderId: null,
@@ -199,29 +212,82 @@ export class ProviderStore {
     return existsSync(this.filePath)
   }
 
+  private emptyState(): ProvidersFile {
+    return {
+      version: 1,
+      modelMode: 'http',
+      activeHttpProviderId: null,
+      activeLiveProviderId: null,
+      activeProviderId: null,
+      providers: [],
+      activeAsrProviderId: null,
+      asrProviders: [],
+      activeTtsProviderId: null,
+      ttsProviders: [],
+    }
+  }
+
+  private firstIdForMode(providers: ModelProviderProfile[], mode: ModelMode): string | null {
+    return providers.find((p) => modeForDialect(p.dialect) === mode)?.id ?? null
+  }
+
+  private resolveModeActiveId(
+    providers: ModelProviderProfile[],
+    mode: ModelMode,
+    preferred: unknown,
+    fallback?: string | null,
+  ): string | null {
+    if (
+      typeof preferred === 'string' &&
+      providers.some((p) => p.id === preferred && modeForDialect(p.dialect) === mode)
+    ) {
+      return preferred
+    }
+    if (
+      fallback &&
+      providers.some((p) => p.id === fallback && modeForDialect(p.dialect) === mode)
+    ) {
+      return fallback
+    }
+    return this.firstIdForMode(providers, mode)
+  }
+
   load(): ProvidersFile {
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.filePath, 'utf8'))
       if (!isRecord(parsed)) {
-        this.state = {
-          version: 1,
-          activeProviderId: null,
-          providers: [],
-          activeAsrProviderId: null,
-          asrProviders: [],
-          activeTtsProviderId: null,
-          ttsProviders: [],
-        }
+        this.state = this.emptyState()
         return this.snapshot()
       }
       const providers = Array.isArray(parsed.providers)
         ? parsed.providers.map(sanitizeProfile).filter((item): item is ModelProviderProfile => item !== null)
         : []
       const activeCandidate = typeof parsed.activeProviderId === 'string' ? parsed.activeProviderId : null
-      const activeProviderId =
-        activeCandidate && providers.some((p) => p.id === activeCandidate)
-          ? activeCandidate
-          : (providers[0]?.id ?? null)
+      const legacyActive =
+        (activeCandidate ? providers.find((p) => p.id === activeCandidate) : undefined) ??
+        providers[0] ??
+        null
+
+      const hasExplicitMode = parsed.modelMode === 'http' || parsed.modelMode === 'live'
+      const modelMode: ModelMode = hasExplicitMode
+        ? (parsed.modelMode as ModelMode)
+        : legacyActive
+          ? modeForDialect(legacyActive.dialect)
+          : 'http'
+
+      const activeHttpProviderId = this.resolveModeActiveId(
+        providers,
+        'http',
+        parsed.activeHttpProviderId,
+        legacyActive && modeForDialect(legacyActive.dialect) === 'http' ? legacyActive.id : null,
+      )
+      const activeLiveProviderId = this.resolveModeActiveId(
+        providers,
+        'live',
+        parsed.activeLiveProviderId,
+        legacyActive && modeForDialect(legacyActive.dialect) === 'live' ? legacyActive.id : null,
+      )
+      const activeProviderId = modelMode === 'http' ? activeHttpProviderId : activeLiveProviderId
 
       const asrProviders = Array.isArray(parsed.asrProviders)
         ? parsed.asrProviders.map(sanitizeAsrProfile).filter((item): item is AsrProviderProfile => item !== null)
@@ -243,6 +309,9 @@ export class ProviderStore {
 
       this.state = {
         version: 1,
+        modelMode,
+        activeHttpProviderId,
+        activeLiveProviderId,
         activeProviderId,
         providers,
         activeAsrProviderId,
@@ -251,15 +320,7 @@ export class ProviderStore {
         ttsProviders,
       }
     } catch {
-      this.state = {
-        version: 1,
-        activeProviderId: null,
-        providers: [],
-        activeAsrProviderId: null,
-        asrProviders: [],
-        activeTtsProviderId: null,
-        ttsProviders: [],
-      }
+      this.state = this.emptyState()
     }
     return this.snapshot()
   }
@@ -282,6 +343,9 @@ export class ProviderStore {
   snapshot(): ProvidersFile {
     return {
       version: 1,
+      modelMode: this.getMode(),
+      activeHttpProviderId: this.state.activeHttpProviderId ?? null,
+      activeLiveProviderId: this.state.activeLiveProviderId ?? null,
       activeProviderId: this.state.activeProviderId,
       providers: this.state.providers.map((p) => ({ ...p })),
       activeAsrProviderId: this.state.activeAsrProviderId ?? null,
@@ -289,6 +353,42 @@ export class ProviderStore {
       activeTtsProviderId: this.state.activeTtsProviderId ?? null,
       ttsProviders: (this.state.ttsProviders ?? []).map((p) => ({ ...p })),
     }
+  }
+
+  getMode(): ModelMode {
+    return this.state.modelMode === 'live' ? 'live' : 'http'
+  }
+
+  getActiveIdForMode(mode: ModelMode): string | null {
+    return mode === 'http'
+      ? (this.state.activeHttpProviderId ?? null)
+      : (this.state.activeLiveProviderId ?? null)
+  }
+
+  setMode(mode: ModelMode): ModelProviderProfile | null {
+    const providers = this.state.providers
+    const activeHttpProviderId = this.resolveModeActiveId(
+      providers,
+      'http',
+      this.state.activeHttpProviderId,
+    )
+    const activeLiveProviderId = this.resolveModeActiveId(
+      providers,
+      'live',
+      this.state.activeLiveProviderId,
+    )
+    const activeProviderId = mode === 'http' ? activeHttpProviderId : activeLiveProviderId
+    const next: ProvidersFile = {
+      ...this.state,
+      version: 1,
+      modelMode: mode,
+      activeHttpProviderId,
+      activeLiveProviderId,
+      activeProviderId,
+    }
+    this.persist(next)
+    this.state = next
+    return activeProviderId ? this.getById(activeProviderId) : null
   }
 
   getAll(): ModelProviderProfile[] {
@@ -338,8 +438,12 @@ export class ProviderStore {
       updatedAt: now,
     }
     if (hasLegacyToken) copyTokenToProvider(id)
+    const migratedMode = modeForDialect(dialect)
     const next: ProvidersFile = {
       version: 1,
+      modelMode: migratedMode,
+      activeHttpProviderId: migratedMode === 'http' ? id : null,
+      activeLiveProviderId: migratedMode === 'live' ? id : null,
       activeProviderId: id,
       providers: [profile],
     }
@@ -392,9 +496,40 @@ export class ProviderStore {
       providers.push(saved)
     }
 
-    const activeProviderId =
-      patch.activate || !this.state.activeProviderId ? saved.id : this.state.activeProviderId
-    const next: ProvidersFile = { ...this.state, version: 1, activeProviderId, providers }
+    const entryMode = modeForDialect(saved.dialect)
+    let activeHttpProviderId = this.resolveModeActiveId(providers, 'http', this.state.activeHttpProviderId)
+    let activeLiveProviderId = this.resolveModeActiveId(providers, 'live', this.state.activeLiveProviderId)
+    let modelMode = this.getMode()
+    let activeProviderId = this.state.activeProviderId
+
+    if (entryMode === 'http') {
+      if (patch.activate || !activeHttpProviderId) activeHttpProviderId = saved.id
+    } else {
+      if (patch.activate || !activeLiveProviderId) activeLiveProviderId = saved.id
+    }
+
+    if (patch.activate) {
+      modelMode = entryMode
+      activeProviderId = saved.id
+    } else if (activeProviderId === saved.id) {
+      // Edited the active provider (possibly switching its dialect across modes)
+      modelMode = entryMode
+      if (entryMode === 'http') activeHttpProviderId = saved.id
+      else activeLiveProviderId = saved.id
+    } else if (!activeProviderId && (modelMode === entryMode || this.state.providers.length === 0)) {
+      modelMode = entryMode
+      activeProviderId = saved.id
+    }
+
+    const next: ProvidersFile = {
+      ...this.state,
+      version: 1,
+      modelMode,
+      activeHttpProviderId,
+      activeLiveProviderId,
+      activeProviderId,
+      providers,
+    }
     this.persist(next)
     this.state = next
     return { ...saved }
@@ -403,9 +538,13 @@ export class ProviderStore {
   activate(id: string): ModelProviderProfile {
     const target = this.state.providers.find((p) => p.id === id)
     if (!target) throw new Error('provider_not_found')
+    const mode = modeForDialect(target.dialect)
     const next: ProvidersFile = {
       ...this.state,
       version: 1,
+      modelMode: mode,
+      activeHttpProviderId: mode === 'http' ? target.id : (this.state.activeHttpProviderId ?? null),
+      activeLiveProviderId: mode === 'live' ? target.id : (this.state.activeLiveProviderId ?? null),
       activeProviderId: target.id,
       providers: [...this.state.providers],
     }
@@ -419,9 +558,45 @@ export class ProviderStore {
     if (idx < 0) throw new Error('provider_not_found')
     const removed = this.state.providers[idx]
     const providers = this.state.providers.filter((p) => p.id !== id)
-    const activeProviderId =
-      this.state.activeProviderId === id ? (providers[0]?.id ?? null) : this.state.activeProviderId
-    const next: ProvidersFile = { ...this.state, version: 1, activeProviderId, providers }
+
+    const activeHttpProviderId = this.resolveModeActiveId(
+      providers,
+      'http',
+      this.state.activeHttpProviderId === id ? null : this.state.activeHttpProviderId,
+    )
+    const activeLiveProviderId = this.resolveModeActiveId(
+      providers,
+      'live',
+      this.state.activeLiveProviderId === id ? null : this.state.activeLiveProviderId,
+    )
+
+    let modelMode = this.getMode()
+    let activeProviderId = this.state.activeProviderId
+    if (activeProviderId === id) {
+      const sameModeCandidate = modelMode === 'http' ? activeHttpProviderId : activeLiveProviderId
+      if (sameModeCandidate) {
+        activeProviderId = sameModeCandidate
+      } else {
+        const otherMode: ModelMode = modelMode === 'http' ? 'live' : 'http'
+        const otherCandidate = otherMode === 'http' ? activeHttpProviderId : activeLiveProviderId
+        if (otherCandidate) {
+          modelMode = otherMode
+          activeProviderId = otherCandidate
+        } else {
+          activeProviderId = null
+        }
+      }
+    }
+
+    const next: ProvidersFile = {
+      ...this.state,
+      version: 1,
+      modelMode,
+      activeHttpProviderId,
+      activeLiveProviderId,
+      activeProviderId,
+      providers,
+    }
     this.persist(next)
     this.state = next
     const nextActive = activeProviderId ? (providers.find((p) => p.id === activeProviderId) ?? null) : null

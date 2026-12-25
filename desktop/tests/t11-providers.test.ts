@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -8,6 +8,7 @@ import { ProviderStore } from '../src/main/providers.ts'
 import {
   validateAsrProviderTest,
   validateAsrProviderUpsert,
+  validateProviderMode,
   validateProviderTest,
   validateProviderUpsert,
   validateTtsProviderUpsert,
@@ -187,4 +188,82 @@ test('ProviderStore manages ASR and TTS providers and preserves LLM providers', 
   assert.throws(() => validateAsrProviderUpsert({ name: 'x', engine: 'bad', endpoint: '', model: 'm' }))
   assert.throws(() => validateAsrProviderTest({ engine: 'http', endpoint: 'http://x', model: 'm', extra: 1 }))
   assert.throws(() => validateTtsProviderUpsert({ name: 'x', engine: 'invalid', model: '', voice: '' }))
+})
+
+test('ProviderStore separates http/live modes and remembers active provider per mode', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ms-modes-'))
+  const file = path.join(dir, 'providers.json')
+  const store = new ProviderStore(file)
+  assert.equal(store.getMode(), 'http')
+
+  const http1 = store.upsert({
+    name: 'http-1',
+    dialect: 'openai',
+    baseUrl: 'http://127.0.0.1:8000/v1',
+    model: 'qwen-vl',
+    activate: true,
+  })
+  const http2 = store.upsert({
+    name: 'http-2',
+    dialect: 'deepseek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    activate: true,
+  })
+  assert.equal(store.getMode(), 'http')
+  assert.equal(store.getActiveId(), http2.id)
+
+  // Switching to live when no live providers exist preserves activeHttpProviderId
+  const emptyLive = store.setMode('live')
+  assert.equal(emptyLive, null)
+  assert.equal(store.getMode(), 'live')
+  assert.equal(store.getActiveId(), null)
+  assert.equal(store.getActiveIdForMode('http'), http2.id)
+
+  // Switching back to http restores http2
+  const backHttp = store.setMode('http')
+  assert.equal(backHttp?.id, http2.id)
+  assert.equal(store.getActiveId(), http2.id)
+
+  // Adding a live provider with activate=true switches mode & tracks both active IDs
+  const live1 = store.upsert({
+    name: 'live-1',
+    dialect: 'openai_realtime',
+    baseUrl: '',
+    model: 'gpt-4o-realtime-preview',
+    activate: true,
+  })
+  assert.equal(store.getMode(), 'live')
+  assert.equal(store.getActiveId(), live1.id)
+  assert.equal(store.getActiveIdForMode('http'), http2.id)
+  assert.equal(store.getActiveIdForMode('live'), live1.id)
+
+  // Switching back to http restores http2 without losing live1
+  const reloaded = new ProviderStore(file)
+  assert.equal(reloaded.getMode(), 'live')
+  assert.equal(reloaded.setMode('http')?.id, http2.id)
+  assert.equal(reloaded.setMode('live')?.id, live1.id)
+  assert.equal(reloaded.getActiveIdForMode('http'), http2.id)
+  assert.notEqual(reloaded.getActiveIdForMode('http'), http1.id)
+
+  // Legacy file without modelMode infers mode from activeProviderId
+  const legacyFile = path.join(dir, 'legacy.json')
+  writeFileSync(
+    legacyFile,
+    JSON.stringify({
+      version: 1,
+      activeProviderId: live1.id,
+      providers: [http1, live1],
+    }),
+    'utf8',
+  )
+  const legacyStore = new ProviderStore(legacyFile)
+  assert.equal(legacyStore.getMode(), 'live')
+  assert.equal(legacyStore.getActiveIdForMode('http'), http1.id)
+  assert.equal(legacyStore.getActiveIdForMode('live'), live1.id)
+
+  // Validator rejects invalid mode
+  assert.equal(validateProviderMode('http'), 'http')
+  assert.equal(validateProviderMode('live'), 'live')
+  assert.throws(() => validateProviderMode('ws'), /invalid_params/)
 })

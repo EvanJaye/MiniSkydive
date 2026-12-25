@@ -143,6 +143,15 @@ export function validateRuntimePatch(value: unknown): RuntimePatch {
   return patch
 }
 
+const VALID_MODEL_MODES = new Set(['http', 'live'])
+
+export function validateProviderMode(value: unknown): 'http' | 'live' {
+  if (typeof value !== 'string' || !VALID_MODEL_MODES.has(value)) {
+    throw new Error('invalid_params')
+  }
+  return value as 'http' | 'live'
+}
+
 const VALID_PROVIDER_DIALECTS = new Set([
   'openai',
   'dashscope',

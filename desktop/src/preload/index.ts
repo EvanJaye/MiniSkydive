@@ -6,6 +6,7 @@ import type {
   DesktopApi,
   DesktopState,
   InkToolKind,
+  ModelMode,
   PermissionKind,
   Preferences,
   ProbeResult,
@@ -108,6 +109,8 @@ const settingsApi: SettingsApi = {
     ipcRenderer.invoke('settings:update-credentials', patch) as Promise<SettingsSnapshot>,
   updateRuntime: (patch: RuntimeConfigPatch) =>
     ipcRenderer.invoke('settings:update-runtime', patch) as Promise<SettingsSnapshot>,
+  setProviderMode: (mode: ModelMode) =>
+    ipcRenderer.invoke('settings:providers-set-mode', mode) as Promise<SettingsSnapshot>,
   upsertProvider: (patch: ProviderUpsertPatch) =>
     ipcRenderer.invoke('settings:providers-upsert', patch) as Promise<SettingsSnapshot>,
   deleteProvider: (id: string) =>

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { uiText } from '../../i18n'
 import { CloseIcon } from '../../src/components/Icons'
 import type {
+  ModelMode,
   ModelProviderView,
   ProviderDialect,
   ProviderTestResult,
@@ -126,8 +127,13 @@ function isReady(p: ModelProviderView): boolean {
   return p.hasApiKey || isLocalUrl(p.baseUrl)
 }
 
+function modeForDialect(dialect: ProviderDialect): ModelMode {
+  return getDialectMeta(dialect).isHTTP ? 'http' : 'live'
+}
+
 interface Props {
   lang: string
+  modelMode: ModelMode
   providers: ModelProviderView[]
   onUpdated: (next: SettingsSnapshot, message?: string) => void
   onError: (message: string) => void
@@ -135,6 +141,7 @@ interface Props {
 
 interface DraftState {
   id?: string
+  mode: ModelMode
   name: string
   dialect: ProviderDialect
   baseUrl: string
@@ -146,12 +153,13 @@ interface DraftState {
   activate: boolean
 }
 
-export function ProvidersSection({ lang, providers, onUpdated, onError }: Props): React.JSX.Element {
+export function ProvidersSection({ lang, modelMode, providers, onUpdated, onError }: Props): React.JSX.Element {
   const t = (key: string): string => uiText(lang, key)
   const isEn = lang.toLowerCase().startsWith('en')
 
   const [modalOpen, setModalOpen] = useState(false)
   const [draft, setDraft] = useState<DraftState | null>(null)
+  const [switchingMode, setSwitchingMode] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -171,15 +179,45 @@ export function ProvidersSection({ lang, providers, onUpdated, onError }: Props)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [modalOpen])
 
+  const httpProviders = useMemo(
+    () => providers.filter((p) => modeForDialect(p.dialect) === 'http'),
+    [providers],
+  )
+  const liveProviders = useMemo(
+    () => providers.filter((p) => modeForDialect(p.dialect) === 'live'),
+    [providers],
+  )
+  const visibleProviders = modelMode === 'http' ? httpProviders : liveProviders
+  const modalDialects = useMemo(
+    () => DIALECT_META.filter((opt) => (draft ? (draft.mode === 'http' ? opt.isHTTP : !opt.isHTTP) : opt.isHTTP)),
+    [draft],
+  )
+
   const activeMeta = useMemo(
     () => (draft ? getDialectMeta(draft.dialect) : DIALECT_META[0]),
     [draft],
   )
 
+  async function handleModeChange(nextMode: ModelMode): Promise<void> {
+    if (nextMode === modelMode || switchingMode) return
+    setSwitchingMode(true)
+    setConfirmDeleteId(null)
+    try {
+      const next = await window.settingsApi.setProviderMode(nextMode)
+      onUpdated(next, t('provider.modeSwitched'))
+    } catch (e) {
+      onError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSwitchingMode(false)
+    }
+  }
+
   function openAdd(): void {
+    const defaultDialect: ProviderDialect = modelMode === 'http' ? 'openai' : 'openai_realtime'
     setDraft({
+      mode: modelMode,
       name: '',
-      dialect: 'openai',
+      dialect: defaultDialect,
       baseUrl: '',
       model: '',
       reasoningEffort: 'low',
@@ -196,6 +234,7 @@ export function ProvidersSection({ lang, providers, onUpdated, onError }: Props)
   function openEdit(p: ModelProviderView): void {
     setDraft({
       id: p.id,
+      mode: modeForDialect(p.dialect),
       name: p.name,
       dialect: p.dialect,
       baseUrl: p.baseUrl,
@@ -302,12 +341,54 @@ export function ProvidersSection({ lang, providers, onUpdated, onError }: Props)
   return (
     <div className="ms-group">
       <div className="ms-group-title">{t('provider.section')}</div>
+
+      <div className="ms-group-box ms-provider-mode-box">
+        <div className="ms-form-row">
+          <span className="ms-form-label">{t('provider.modeLabel')}</span>
+          <div className="ms-segmented" role="tablist" aria-label={t('provider.modeLabel')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modelMode === 'http'}
+              disabled={switchingMode}
+              className={modelMode === 'http' ? 'is-active' : ''}
+              onClick={() => void handleModeChange('http')}
+            >
+              {t('provider.modeHttp')}
+              {httpProviders.length > 0 && <span className="ms-mode-count">{httpProviders.length}</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modelMode === 'live'}
+              disabled={switchingMode}
+              className={modelMode === 'live' ? 'is-active' : ''}
+              onClick={() => void handleModeChange('live')}
+            >
+              {t('provider.modeLive')}
+              {liveProviders.length > 0 && <span className="ms-mode-count">{liveProviders.length}</span>}
+            </button>
+          </div>
+        </div>
+        <div className="ms-form-hint">
+          {modelMode === 'http' ? t('provider.modeHintHttp') : t('provider.modeHintLive')}
+          {visibleProviders.length === 0 && (
+            <>
+              {' '}
+              <span className="ms-text-amber">{t('provider.modeMissingHint')}</span>
+            </>
+          )}
+        </div>
+      </div>
+
       <div className="ms-provider-list">
-        {providers.length === 0 && (
-          <div className="ms-provider-empty">{t('provider.empty')}</div>
+        {visibleProviders.length === 0 && (
+          <div className="ms-provider-empty">
+            {modelMode === 'http' ? t('provider.emptyHttp') : t('provider.emptyLive')}
+          </div>
         )}
 
-        {providers.map((p) => {
+        {visibleProviders.map((p) => {
           const meta = getDialectMeta(p.dialect)
           const ready = isReady(p)
           const isBusy = busyId === p.id
@@ -396,7 +477,7 @@ export function ProvidersSection({ lang, providers, onUpdated, onError }: Props)
           className="ms-provider-add"
           onClick={openAdd}
         >
-          {t('provider.add')}
+          {modelMode === 'http' ? t('provider.addHttp') : t('provider.addLive')}
         </button>
       </div>
 
@@ -409,7 +490,11 @@ export function ProvidersSection({ lang, providers, onUpdated, onError }: Props)
         >
           <div className="ms-modal-card" role="dialog" aria-modal="true">
             <div className="ms-modal-header">
-              <span>{draft.id ? t('provider.modalEdit') : t('provider.modalAdd')}</span>
+              <span>
+                {draft.id
+                  ? draft.mode === 'http' ? t('provider.modalEditHttp') : t('provider.modalEditLive')
+                  : draft.mode === 'http' ? t('provider.modalAddHttp') : t('provider.modalAddLive')}
+              </span>
               <button
                 type="button"
                 className="ms-icon-close"
@@ -442,7 +527,7 @@ export function ProvidersSection({ lang, providers, onUpdated, onError }: Props)
                     setTestResult(null)
                   }}
                 >
-                  {DIALECT_META.map((opt) => (
+                  {modalDialects.map((opt) => (
                     <option key={opt.id} value={opt.id}>{opt.optionLabel}</option>
                   ))}
                 </select>

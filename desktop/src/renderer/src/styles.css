@@ -1577,6 +1577,16 @@ html.is-mac-inset .ms-settings-sidebar {
 
 /* ---- Provider Cards ---- */
 
+.ms-provider-mode-box { margin-bottom: 10px; }
+
+.ms-mode-count {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.68;
+}
+
 .ms-provider-list { display: flex; flex-direction: column; gap: 8px; }
 
 .ms-provider-empty {

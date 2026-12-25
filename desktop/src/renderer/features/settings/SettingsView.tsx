@@ -235,6 +235,7 @@ export function SettingsView(): React.JSX.Element {
           <>
             <ProvidersSection
               lang={lang}
+              modelMode={snap.modelMode}
               providers={snap.providers}
               onUpdated={(next, msg) => {
                 apply(next)

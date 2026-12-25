@@ -35,6 +35,7 @@ import {
   validateCredentialPatch,
   validateRuntimePatch,
   validateDevicePatch,
+  validateProviderMode,
   validateProviderUpsert,
   validateProviderId,
   validateProviderTest,
@@ -697,6 +698,9 @@ async function settingsSnapshot(): Promise<SettingsSnapshot> {
     preferences: { ...preferencesStore.get(), driveMode: desktopState.driveMode },
     extras: { ...uiExtras },
     runtime: await fetchRuntimeConfigView(),
+    modelMode: providerStore.getMode(),
+    activeHttpProviderId: providerStore.getActiveIdForMode('http'),
+    activeLiveProviderId: providerStore.getActiveIdForMode('live'),
     providers: providerViews(),
     activeProviderId: providerStore.getActiveId(),
     asrProviders: asrProviderViews(),
@@ -971,7 +975,9 @@ async function ensureDesktopSession(drive?: boolean): Promise<void> {
           apiKey: activeProviderToken,
           ...asrPatch,
         }
-      : { ...saved, ...(llmToken && { apiKey: llmToken }), ...asrPatch }
+      : providerStore.getAll().length > 0
+        ? { apiKey: '', ...asrPatch }
+        : { ...saved, ...(llmToken && { apiKey: llmToken }), ...asrPatch }
     if (Object.keys(startupPatch).length > 0) {
       await applyRuntime(startupPatch)
     }
@@ -1726,6 +1732,19 @@ function registerSettingsIpc(): void {
       if (activeId) credentialStore.setProviderToken(activeId, p.apiKey)
     }
     return await settingsSnapshot() // write -> read back
+  })
+  ipcMain.handle('settings:providers-set-mode', async (event, rawMode: unknown) => {
+    requireSettings(event)
+    const mode = validateProviderMode(rawMode)
+    const target = providerStore.setMode(mode)
+    if (backendSupervisor.port && managedToken) {
+      if (target) {
+        await applyProviderToBackend(target, credentialStore.getProviderToken(target.id))
+      } else {
+        await applyRuntime({ apiKey: '' })
+      }
+    }
+    return await settingsSnapshot()
   })
   ipcMain.handle('settings:providers-upsert', async (event, patch: unknown) => {
     requireSettings(event)

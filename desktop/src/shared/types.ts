@@ -191,6 +191,8 @@ export interface Preferences {
   speechEngine: string
 }
 
+export type ModelMode = 'http' | 'live'
+
 export type ProviderDialect =
   | 'openai'
   | 'dashscope'
@@ -342,6 +344,9 @@ export interface SettingsSnapshot {
   preferences: Preferences
   extras: UiExtras
   runtime: RuntimeConfigView | null
+  modelMode: ModelMode
+  activeHttpProviderId: string | null
+  activeLiveProviderId: string | null
   providers: ModelProviderView[]
   activeProviderId: string | null
   asrProviders: AsrProviderView[]
@@ -365,6 +370,7 @@ export interface SettingsApi {
   updateExtras(patch: Partial<UiExtras>): Promise<SettingsSnapshot>
   updateCredentials(patch: { llmToken?: string; asrToken?: string }): Promise<SettingsSnapshot>
   updateRuntime(patch: RuntimeConfigPatch): Promise<SettingsSnapshot>
+  setProviderMode(mode: ModelMode): Promise<SettingsSnapshot>
   upsertProvider(patch: ProviderUpsertPatch): Promise<SettingsSnapshot>
   deleteProvider(id: string): Promise<SettingsSnapshot>
   activateProvider(id: string): Promise<SettingsSnapshot>
