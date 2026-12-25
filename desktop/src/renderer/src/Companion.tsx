@@ -1,14 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { uiText } from '../i18n'
-import type { DesktopState, InkToolKind, SettingsSnapshot } from '../../shared/types'
+import type { DesktopState, InkToolKind } from '../../shared/types'
 import {
   ArrowUpIcon,
   BrushIcon,
-  CheckCircleIcon,
   CloseIcon,
   EraserIcon,
   GearIcon,
-  KeyIcon,
   ListIcon,
   MicOffIcon,
   RefreshIcon,
@@ -16,7 +14,7 @@ import {
   WifiOffIcon,
 } from './components/Icons'
 
-type DrawerKind = 'none' | 'ink' | 'api' | 'activity'
+type DrawerKind = 'none' | 'ink' | 'activity'
 
 const INK_PALETTE: Array<{ name: string; color: string }> = [
   { name: 'indigo', color: '#4f46e5' },
@@ -85,18 +83,6 @@ export function Companion(): React.JSX.Element {
   const [inputFocused, setInputFocused] = useState(false)
   const [permissionDismissed, setPermissionDismissed] = useState(false)
 
-  // Quick API drawer state
-  const [apiSnap, setApiSnap] = useState<SettingsSnapshot | null>(null)
-  const [llmUrl, setLlmUrl] = useState('')
-  const [llmModel, setLlmModel] = useState('')
-  const [llmKey, setLlmKey] = useState('')
-  const [asrMode, setAsrMode] = useState('local')
-  const [asrEndpoint, setAsrEndpoint] = useState('')
-  const [asrModel, setAsrModel] = useState('')
-  const [asrKey, setAsrKey] = useState('')
-  const [savingApi, setSavingApi] = useState(false)
-  const [apiBanner, setApiBanner] = useState<{ text: string; ok: boolean } | null>(null)
-
   const stackRef = useRef<HTMLDivElement | null>(null)
   const lastHeightRef = useRef<number>(0)
 
@@ -132,50 +118,6 @@ export function Companion(): React.JSX.Element {
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
-
-  async function loadApiDrawer(): Promise<void> {
-    setApiBanner(null)
-    try {
-      const snap = await window.settingsApi.get()
-      setApiSnap(snap)
-      setLlmUrl(snap.runtime?.baseUrl ?? '')
-      setLlmModel(snap.runtime?.model ?? '')
-      setLlmKey('')
-      setAsrMode(snap.runtime?.asrMode === 'http' ? 'http' : 'local')
-      setAsrEndpoint(snap.runtime?.asrEndpoint ?? '')
-      setAsrModel(snap.runtime?.asrModel ?? '')
-      setAsrKey('')
-    } catch (error) {
-      setApiBanner({ text: error instanceof Error ? error.message : String(error), ok: false })
-    }
-  }
-
-  async function saveApiDrawer(clear?: 'llm' | 'asr'): Promise<void> {
-    setSavingApi(true)
-    setApiBanner(null)
-    try {
-      const patch: Record<string, unknown> = {
-        baseUrl: llmUrl,
-        model: llmModel,
-        asrMode,
-        asrEndpoint,
-        asrModel,
-      }
-      if (clear === 'llm') patch.apiKey = ''
-      else if (llmKey.trim().length > 0) patch.apiKey = llmKey.trim()
-      if (clear === 'asr') patch.asrKey = ''
-      else if (asrKey.trim().length > 0) patch.asrKey = asrKey.trim()
-      const next = await window.settingsApi.updateRuntime(patch)
-      setApiSnap(next)
-      setLlmKey('')
-      setAsrKey('')
-      setApiBanner({ text: uiText(state?.language ?? 'zh-Hans', 'api.saved'), ok: true })
-    } catch (error) {
-      setApiBanner({ text: error instanceof Error ? error.message : String(error), ok: false })
-    } finally {
-      setSavingApi(false)
-    }
-  }
 
   const info = useMemo<PhaseInfo>(
     () => (state ? getPhaseInfo(state) : { label: 'SYNC', tone: 'amber', busy: false }),
@@ -401,155 +343,6 @@ export function Companion(): React.JSX.Element {
         </div>
       )}
 
-      {/* Quick API & Model Drawer */}
-      {drawer === 'api' && (
-        <div className="ms-drawer-card ms-stroke-indigo ms-api-drawer">
-          <div className="ms-bubble-header">
-            <span className="ms-mono-badge ms-text-indigo">{uiText(lang, 'tab.api')}</span>
-            <span className="ms-spacer" />
-            {apiBanner && (
-              <span className={`ms-banner-inline ${apiBanner.ok ? 'is-ok' : 'is-err'}`}>
-                {apiBanner.text}
-              </span>
-            )}
-            <button
-              type="button"
-              className="ms-icon-close ms-no-drag"
-              aria-label="Close"
-              onClick={() => setDrawer('none')}
-            >
-              <CloseIcon size={9} />
-            </button>
-          </div>
-          <div className="ms-mini-grid">
-            <span>LLM URL</span>
-            <input
-              className="ms-mono-input ms-no-drag"
-              value={llmUrl}
-              placeholder="https://api.example.com/v1"
-              onChange={(e) => setLlmUrl(e.target.value)}
-            />
-            <span>{uiText(lang, 'api.visionModel')}</span>
-            <input
-              className="ms-mono-input ms-no-drag"
-              value={llmModel}
-              placeholder="your-vision-model"
-              onChange={(e) => setLlmModel(e.target.value)}
-            />
-            <span>LLM Key</span>
-            <div className="ms-key-row">
-              <input
-                type="password"
-                className="ms-mono-input ms-no-drag"
-                value={llmKey}
-                placeholder={apiSnap?.runtime?.hasApiKey ? uiText(lang, 'api.savedReplace') : 'sk-...'}
-                onChange={(e) => setLlmKey(e.target.value)}
-              />
-              {apiSnap?.runtime?.hasApiKey && (
-                <>
-                  <CheckCircleIcon size={13} className="ms-icon-emerald" />
-                  <button
-                    type="button"
-                    className="ms-link-btn ms-no-drag"
-                    onClick={() => void saveApiDrawer('llm')}
-                  >
-                    {uiText(lang, 'api.clear')}
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="ms-divider-h" />
-
-          <div className="ms-ink-row">
-            <span className="ms-mono-badge ms-text-muted">{uiText(lang, 'api.asrSection')}</span>
-            <span className="ms-spacer" />
-            <div className="ms-segmented ms-no-drag">
-              <button
-                type="button"
-                className={asrMode === 'local' ? 'is-active' : ''}
-                onClick={() => setAsrMode('local')}
-              >
-                {uiText(lang, 'api.local')}
-              </button>
-              <button
-                type="button"
-                className={asrMode === 'http' ? 'is-active' : ''}
-                onClick={() => setAsrMode('http')}
-              >
-                {uiText(lang, 'api.remote')}
-              </button>
-            </div>
-          </div>
-
-          {asrMode === 'local' ? (
-            <p className="ms-caption">{uiText(lang, 'api.localHintSense')}</p>
-          ) : (
-            <div className="ms-mini-grid">
-              <span>ASR URL</span>
-              <input
-                className="ms-mono-input ms-no-drag"
-                value={asrEndpoint}
-                placeholder="https://api.siliconflow.cn/v1/audio/transcriptions"
-                onChange={(e) => setAsrEndpoint(e.target.value)}
-              />
-              <span>ASR Model</span>
-              <input
-                className="ms-mono-input ms-no-drag"
-                value={asrModel}
-                placeholder="FunAudioLLM/SenseVoiceSmall"
-                onChange={(e) => setAsrModel(e.target.value)}
-              />
-              <span>ASR Key</span>
-              <div className="ms-key-row">
-                <input
-                  type="password"
-                  className="ms-mono-input ms-no-drag"
-                  value={asrKey}
-                  placeholder={apiSnap?.runtime?.hasAsrKey ? uiText(lang, 'api.savedReplace') : 'sk-...'}
-                  onChange={(e) => setAsrKey(e.target.value)}
-                />
-                {apiSnap?.runtime?.hasAsrKey && (
-                  <>
-                    <CheckCircleIcon size={13} className="ms-icon-emerald" />
-                    <button
-                      type="button"
-                      className="ms-link-btn ms-no-drag"
-                      onClick={() => void saveApiDrawer('asr')}
-                    >
-                      {uiText(lang, 'api.clear')}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-
-          <div className="ms-drawer-footer">
-            <button
-              type="button"
-              className="ms-link-btn ms-no-drag"
-              onClick={() => {
-                setDrawer('none')
-                void window.desktopApi.openSettings()
-              }}
-            >
-              {uiText(lang, 'companion.allSettings')}
-            </button>
-            <span className="ms-spacer" />
-            <button
-              type="button"
-              className="ms-btn-primary ms-no-drag"
-              disabled={savingApi}
-              onClick={() => void saveApiDrawer()}
-            >
-              {savingApi ? uiText(lang, 'api.applying') : uiText(lang, 'api.saveApply')}
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Activity & Recent Runs Drawer */}
       {drawer === 'activity' && state && (
         <div className="ms-drawer-card ms-stroke-indigo">
@@ -711,7 +504,7 @@ export function Companion(): React.JSX.Element {
         {/* Subtle divider (draggable zone) */}
         <div className="ms-bar-divider" aria-hidden="true" />
 
-        {/* Right: 4 compact drawer & settings buttons */}
+        {/* Right: 3 compact drawer & settings buttons */}
         <div className="ms-bar-icons ms-no-drag">
           <button
             type="button"
@@ -720,18 +513,6 @@ export function Companion(): React.JSX.Element {
             onClick={() => setDrawer(drawer === 'ink' ? 'none' : 'ink')}
           >
             <BrushIcon size={14} />
-          </button>
-          <button
-            type="button"
-            className={`ms-bar-icon-btn ${drawer === 'api' ? 'is-active' : ''}`}
-            title={uiText(lang, 'tab.api')}
-            onClick={() => {
-              const next = drawer === 'api' ? 'none' : 'api'
-              setDrawer(next)
-              if (next === 'api') void loadApiDrawer()
-            }}
-          >
-            <KeyIcon size={14} />
           </button>
           <button
             type="button"
